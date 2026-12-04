@@ -26,5 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch?.show()
         lockScreen = LockScreenController(player: player)
         lockScreen?.start()
+        // Developer aid: `open Notchify.app --args -previewLockCard` shows the card as a normal window.
+        if UserDefaults.standard.bool(forKey: "previewLockCard") { lockScreen?.preview() }
     }
 }

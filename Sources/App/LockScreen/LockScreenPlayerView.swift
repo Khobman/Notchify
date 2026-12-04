@@ -6,9 +6,11 @@ struct LockScreenPlayerView: View {
     @ObservedObject var player: PlayerModel
     @AppStorage(ArtworkStyle.storageKey, store: SharedStore.defaults) private var style: ArtworkStyle = .vinyl
     @State private var appeared = false
+    @State private var playHover = false
+    @State private var playTaps = 0
 
     static let size = CGSize(width: 640, height: 236)
-    private static let radius: CGFloat = 38
+    private static let radius: CGFloat = 46
     private var np: NowPlaying { player.nowPlaying }
 
     var body: some View {
@@ -44,6 +46,7 @@ struct LockScreenPlayerView: View {
         .padding(.vertical, 24)
         .frame(width: Self.size.width, height: Self.size.height)
         .background { glass }
+        .contentShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
         .environment(\.colorScheme, .dark)
         .environment(\.albumPalette, player.palette)
         .animation(.easeInOut(duration: 0.6), value: player.palette)
@@ -87,19 +90,28 @@ struct LockScreenPlayerView: View {
             Spacer()
             IconButton("backward.fill", size: 19, action: player.previous)
             Spacer()
-            Button(action: player.playPause) {
+            Button {
+                playTaps += 1
+                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                player.playPause()
+            } label: {
                 ZStack {
                     Circle().fill(.white)
-                        .shadow(color: player.palette.accent.opacity(0.55), radius: 14)
+                        .shadow(color: player.palette.accent.opacity(playHover ? 0.85 : 0.55),
+                                radius: playHover ? 22 : 14)
                     Image(systemName: np.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 20, weight: .bold))
                         .foregroundStyle(.black)
                         .offset(x: np.isPlaying ? 0 : 1.5)
                         .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.bounce, value: playTaps)
                 }
-                .frame(width: 48, height: 48)
+                .frame(width: 50, height: 50)
+                .scaleEffect(playHover ? 1.08 : 1)
+                .contentShape(Circle())
             }
             .buttonStyle(PressableStyle())
+            .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.65)) { playHover = h } }
             Spacer()
             IconButton("forward.fill", size: 19, action: player.next)
             Spacer()
@@ -115,9 +127,10 @@ struct LockScreenPlayerView: View {
             AmbientArtwork(image: player.artwork, palette: player.palette, blur: 70, dim: 0.25)
             LinearGradient(colors: [player.palette.accent.opacity(0.28), .black.opacity(0.45)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-            Rectangle().fill(.ultraThinMaterial).opacity(0.5)
+            Color.black.opacity(0.18)
         }
         .clipShape(shape)
+        .compositingGroup()
         .overlay(
             shape.strokeBorder(
                 LinearGradient(colors: [.white.opacity(0.38), .white.opacity(0.06), .white.opacity(0.18)],

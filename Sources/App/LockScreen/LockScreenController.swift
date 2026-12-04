@@ -51,6 +51,19 @@ final class LockScreenController {
         window = panel
     }
 
+    /// Shows the card on the normal desktop (no private API), for checking the design.
+    func preview() {
+        guard let screen = NSScreen.main else { return }
+        let size = CGSize(width: LockScreenPlayerView.size.width + 80,
+                          height: LockScreenPlayerView.size.height + 80)
+        let panel = makePanel()
+        panel.level = .floating
+        panel.setFrame(CGRect(x: screen.frame.midX - size.width / 2, y: screen.frame.midY - size.height / 2,
+                              width: size.width, height: size.height), display: true)
+        panel.orderFrontRegardless()
+        window = panel
+    }
+
     private func hide() {
         window?.orderOut(nil)
         // Recreate next time: a window that was adopted into the space stays there.
@@ -67,7 +80,12 @@ final class LockScreenController {
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
-        panel.contentView = NSHostingView(rootView: LockScreenPlayerView(player: player))
+        let host = NSHostingView(rootView: LockScreenPlayerView(player: player))
+        // Fully transparent backing so only the rounded card is drawn, never a square behind it.
+        host.wantsLayer = true
+        host.layer?.backgroundColor = .clear
+        host.layer?.isOpaque = false
+        panel.contentView = host
         return panel
     }
 }

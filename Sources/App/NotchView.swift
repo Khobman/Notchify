@@ -191,21 +191,44 @@ struct IconButton: View {
     @Environment(\.albumPalette) private var palette
     let name: String; let size: CGFloat; let active: Bool; let action: () -> Void
     @State private var hovering = false
+    @State private var taps = 0
     init(_ name: String, size: CGFloat = 15, active: Bool = false, action: @escaping () -> Void) {
         self.name = name; self.size = size; self.active = active; self.action = action
     }
     var body: some View {
-        Button(action: action) {
+        Button {
+            taps += 1
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+            action()
+        } label: {
             Image(systemName: name).font(.system(size: size, weight: .semibold))
                 .foregroundStyle(active ? AnyShapeStyle(palette.accent) : AnyShapeStyle(.primary))
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: size + 14, height: size + 14)
-                .contentShape(Rectangle())
-                .scaleEffect(hovering ? 1.12 : 1)
+                .symbolEffect(.bounce, value: taps)
+                // Skip buttons nudge in the direction they move.
+                .keyframeAnimator(initialValue: CGFloat(0), trigger: taps) { view, x in
+                    view.offset(x: x * direction)
+                } keyframes: { _ in
+                    SpringKeyframe(5, duration: 0.12, spring: .snappy)
+                    SpringKeyframe(0, duration: 0.3, spring: .bouncy)
+                }
+                .frame(width: size + 18, height: size + 18)
+                .background(
+                    Circle()
+                        .fill(active ? AnyShapeStyle(palette.accent.opacity(0.22)) : AnyShapeStyle(.white.opacity(0.14)))
+                        .opacity(hovering || active ? 1 : 0)
+                        .scaleEffect(hovering ? 1 : 0.6)
+                )
+                .contentShape(Circle())
+                .scaleEffect(hovering ? 1.1 : 1)
                 .animation(.spring(response: 0.25, dampingFraction: 0.7), value: active)
         }
         .buttonStyle(PressableStyle())
-        .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) { hovering = h } }
+        .onHover { h in withAnimation(.spring(response: 0.22, dampingFraction: 0.7)) { hovering = h } }
+    }
+
+    private var direction: CGFloat {
+        name.hasPrefix("forward") ? 1 : name.hasPrefix("backward") ? -1 : 0
     }
 }
 
@@ -250,9 +273,11 @@ struct NotchShape: Shape {
 struct PressableStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.86 : 1)
-            .opacity(configuration.isPressed ? 0.75 : 1)
-            .animation(.spring(response: 0.2, dampingFraction: 0.6), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.8 : 1)
+            .brightness(configuration.isPressed ? -0.08 : 0)
+            .animation(configuration.isPressed ? .spring(response: 0.12, dampingFraction: 0.8)
+                                               : .spring(response: 0.3, dampingFraction: 0.45),
+                       value: configuration.isPressed)
     }
 }
 
