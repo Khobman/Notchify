@@ -6,11 +6,12 @@ struct LockScreenPlayerView: View {
     @ObservedObject var player: PlayerModel
     @AppStorage(ArtworkStyle.storageKey, store: SharedStore.defaults) private var style: ArtworkStyle = .vinyl
     @State private var appeared = false
-    @State private var playHover = false
-    @State private var playTaps = 0
 
-    static let size = CGSize(width: 640, height: 236)
-    private static let radius: CGFloat = 46
+    static let size = CGSize(width: 680, height: 236)
+    /// Transparent margin around the card for its shadows.
+    static let glowRoom: CGFloat = 80
+    /// Fully rounded ends (a pill), matching the height.
+    private static let radius: CGFloat = size.height / 2
     private var np: NowPlaying { player.nowPlaying }
 
     var body: some View {
@@ -42,7 +43,9 @@ struct LockScreenPlayerView: View {
             .frame(maxHeight: .infinity)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 26)
+        // Extra side padding keeps the art and controls clear of the round ends.
+        .padding(.leading, 46)
+        .padding(.trailing, 58)
         .padding(.vertical, 24)
         .frame(width: Self.size.width, height: Self.size.height)
         .background { glass }
@@ -55,7 +58,7 @@ struct LockScreenPlayerView: View {
         .offset(y: appeared ? 0 : 18)
         .blur(radius: appeared ? 0 : 10)
         .opacity(appeared ? 1 : 0)
-        .padding(40)    // room for the glow inside the window
+        .padding(Self.glowRoom)    // room for the glow so it never hits the window's square edge
         .onAppear {
             withAnimation(.spring(response: 0.7, dampingFraction: 0.82).delay(0.15)) { appeared = true }
         }
@@ -90,28 +93,7 @@ struct LockScreenPlayerView: View {
             Spacer()
             IconButton("backward.fill", size: 19, action: player.previous)
             Spacer()
-            Button {
-                playTaps += 1
-                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                player.playPause()
-            } label: {
-                ZStack {
-                    Circle().fill(.white)
-                        .shadow(color: player.palette.accent.opacity(playHover ? 0.85 : 0.55),
-                                radius: playHover ? 22 : 14)
-                    Image(systemName: np.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(.black)
-                        .offset(x: np.isPlaying ? 0 : 1.5)
-                        .contentTransition(.symbolEffect(.replace))
-                        .symbolEffect(.bounce, value: playTaps)
-                }
-                .frame(width: 50, height: 50)
-                .scaleEffect(playHover ? 1.08 : 1)
-                .contentShape(Circle())
-            }
-            .buttonStyle(PressableStyle())
-            .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.65)) { playHover = h } }
+            PlayButton(isPlaying: np.isPlaying, glow: player.palette.accent, action: player.playPause)
             Spacer()
             IconButton("forward.fill", size: 19, action: player.next)
             Spacer()
@@ -137,15 +119,16 @@ struct LockScreenPlayerView: View {
                                startPoint: .topLeading, endPoint: .bottomTrailing),
                 lineWidth: 1)
         )
-        .shadow(color: player.palette.accent.opacity(0.35), radius: 36, y: 12)
-        .shadow(color: .black.opacity(0.35), radius: 20, y: 14)
+        .shadow(color: player.palette.accent.opacity(0.3), radius: 26, y: 10)
+        .shadow(color: .black.opacity(0.3), radius: 16, y: 10)
     }
 
     @ViewBuilder private var artwork: some View {
         let side: CGFloat = 188
         switch style {
         case .cover:
-            ArtworkView(image: player.artwork, size: side, radius: 24, style: .cover, trackID: np.trackID)
+            // Rounder corners so the square cover sits naturally inside the pill's curve.
+            ArtworkView(image: player.artwork, size: side, radius: 44, style: .cover, trackID: np.trackID)
                 .animation(.spring(response: 0.5, dampingFraction: 0.8), value: np.trackID)
         case .vinyl:
             ZStack(alignment: .topTrailing) {
@@ -159,6 +142,38 @@ struct LockScreenPlayerView: View {
             ArtworkView(image: player.artwork, size: side * 0.88, radius: 6, style: .sleeve,
                         isPlaying: np.isPlaying, trackID: np.trackID)
         }
+    }
+}
+
+/// Big round play button. Its own view so hover changes don't re-render the whole card
+/// (the blurred artwork background is expensive and was the source of the lag).
+struct PlayButton: View {
+    let isPlaying: Bool
+    let glow: Color
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+            action()
+        } label: {
+            ZStack {
+                Circle().fill(.white)
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(.black)
+                    .offset(x: isPlaying ? 0 : 1.5)
+                    .contentTransition(.symbolEffect(.replace.downUp))
+            }
+            .frame(width: 50, height: 50)
+            // Fixed shadow radius; only opacity changes, which is cheap to animate.
+            .background(Circle().fill(glow).blur(radius: 12).opacity(hovering ? 0.9 : 0.5))
+            .scaleEffect(hovering ? 1.06 : 1)
+            .contentShape(Circle())
+        }
+        .buttonStyle(PressableStyle())
+        .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hovering = h } }
     }
 }
 

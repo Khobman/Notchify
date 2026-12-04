@@ -272,11 +272,15 @@ struct AmbientArtwork: View {
         ZStack {
             LinearGradient(colors: [palette.background, .black], startPoint: .top, endPoint: .bottom)
             if let image {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
-                    .scaleEffect(1.6)
-                    .blur(radius: blur)
-                    .saturation(1.3)
-                    .opacity(0.85)
+                // Overlay on Color.clear so the square art fills the container without
+                // growing it (a bare .fill image made the container as tall as it was wide).
+                Color.clear.overlay(
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+                        .scaleEffect(1.6)
+                        .blur(radius: blur)
+                        .saturation(1.3)
+                        .opacity(0.85)
+                )
             }
             Color.black.opacity(dim)
         }

@@ -37,8 +37,8 @@ final class LockScreenController {
     private func show() {
         guard let screen = NSScreen.builtIn ?? NSScreen.main else { return }
         // View size plus the padding reserved for its glow.
-        let size = CGSize(width: LockScreenPlayerView.size.width + 80,
-                          height: LockScreenPlayerView.size.height + 80)
+        let size = CGSize(width: LockScreenPlayerView.size.width + LockScreenPlayerView.glowRoom * 2,
+                          height: LockScreenPlayerView.size.height + LockScreenPlayerView.glowRoom * 2)
         // Lower third of the screen, clear of the clock and the password field.
         let frame = CGRect(x: screen.frame.midX - size.width / 2,
                            y: screen.frame.minY + screen.frame.height * 0.20,
@@ -54,8 +54,8 @@ final class LockScreenController {
     /// Shows the card on the normal desktop (no private API), for checking the design.
     func preview() {
         guard let screen = NSScreen.main else { return }
-        let size = CGSize(width: LockScreenPlayerView.size.width + 80,
-                          height: LockScreenPlayerView.size.height + 80)
+        let size = CGSize(width: LockScreenPlayerView.size.width + LockScreenPlayerView.glowRoom * 2,
+                          height: LockScreenPlayerView.size.height + LockScreenPlayerView.glowRoom * 2)
         let panel = makePanel()
         panel.level = .floating
         panel.setFrame(CGRect(x: screen.frame.midX - size.width / 2, y: screen.frame.midY - size.height / 2,
