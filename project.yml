@@ -1,0 +1,55 @@
+name: Notchify
+options:
+  bundleIdPrefix: com.khobman
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+targets:
+  Notchify:
+    type: application
+    platform: macOS
+    sources:
+      - Sources/App
+      - Sources/Shared
+    resources:
+      - Resources
+    info:
+      path: Sources/App/Info.plist
+      properties:
+        LSUIElement: true
+        CFBundleDisplayName: Notchify
+        NSAppleEventsUsageDescription: Notchify controls Spotify playback and reads the current track.
+    entitlements:
+      path: Sources/App/Notchify.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.automation.apple-events: true
+        com.apple.security.network.client: true
+        com.apple.security.application-groups: [group.com.khobman.notchify]
+        com.apple.security.temporary-exception.apple-events: [com.spotify.client]
+    dependencies:
+      - target: NotchifyWidget
+  NotchifyWidget:
+    type: app-extension
+    platform: macOS
+    sources:
+      - Sources/Widget
+      - Sources/Shared
+    info:
+      path: Sources/Widget/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Sources/Widget/NotchifyWidget.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups: [group.com.khobman.notchify]
+        com.apple.security.automation.apple-events: true
+        com.apple.security.temporary-exception.apple-events: [com.spotify.client]
