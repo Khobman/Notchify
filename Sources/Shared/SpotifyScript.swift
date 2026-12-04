@@ -3,34 +3,52 @@ import Foundation
 /// Talks to the local Spotify desktop app through its AppleScript dictionary.
 /// This works offline, needs no login, and is the most reliable path on current macOS.
 enum SpotifyScript {
-    enum Command: String {
+    enum Command: String, CaseIterable {
         case playpause, play, pause
         case next = "next track"
         case previous = "previous track"
+
+        /// Distributed notification the widget posts so the always-running app performs
+        /// the command (widget extensions can't reliably send Apple Events themselves).
+        var notificationName: Notification.Name {
+            Notification.Name("com.khobman.notchify.command." + rawValue.replacingOccurrences(of: " ", with: "-"))
+        }
     }
 
+    /// All scripting happens on one serial queue: NSAppleScript isn't thread-safe,
+    /// and a busy Spotify must never freeze the UI.
+    static let queue = DispatchQueue(label: "com.khobman.notchify.applescript", qos: .userInitiated)
+
     static func send(_ command: Command) {
-        run("tell application \"Spotify\" to \(command.rawValue)")
+        queue.async { run("tell application \"Spotify\" to \(command.rawValue)") }
     }
 
     static func seek(to seconds: Double) {
-        run("tell application \"Spotify\" to set player position to \(seconds)")
+        queue.async { run("tell application \"Spotify\" to set player position to \(seconds)") }
     }
 
     static func setVolume(_ value: Int) {
-        run("tell application \"Spotify\" to set sound volume to \(max(0, min(100, value)))")
+        queue.async { run("tell application \"Spotify\" to set sound volume to \(max(0, min(100, value)))") }
     }
 
     static func setShuffle(_ on: Bool) {
-        run("tell application \"Spotify\" to set shuffling to \(on)")
+        queue.async { run("tell application \"Spotify\" to set shuffling to \(on)") }
     }
 
     static func setRepeat(_ on: Bool) {
-        run("tell application \"Spotify\" to set repeating to \(on)")
+        queue.async { run("tell application \"Spotify\" to set repeating to \(on)") }
     }
 
-    /// Reads the full player state in one round trip.
-    static func fetch() -> NowPlaying? {
+    /// Reads the full player state off the main thread and delivers it on the main queue.
+    static func fetch(completion: @escaping (NowPlaying?) -> Void) {
+        queue.async {
+            let value = fetchSync()
+            DispatchQueue.main.async { completion(value) }
+        }
+    }
+
+    /// Reads the full player state in one round trip. Call on `queue`.
+    static func fetchSync() -> NowPlaying? {
         let source = """
         if application "Spotify" is not running then return ""
         tell application "Spotify"
@@ -62,7 +80,11 @@ enum SpotifyScript {
     private static func run(_ source: String) -> String? {
         var error: NSDictionary?
         let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
-        if let error { NSLog("Notchify AppleScript error: \(error)") }
+        if let error {
+            // -600: Spotify not running, -1728: no current track. Both are normal.
+            let code = error[NSAppleScript.errorNumber] as? Int ?? 0
+            if code != -600 && code != -1728 { NSLog("Notchify AppleScript error: \(error)") }
+        }
         return result?.stringValue
     }
 }

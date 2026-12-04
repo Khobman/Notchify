@@ -3,62 +3,138 @@ import WidgetKit
 
 /// Single source of truth for playback state in the app.
 /// Spotify broadcasts `com.spotify.client.PlaybackStateChanged` on every change,
-/// so we refresh on that instead of polling hard.
+/// so we refresh on that and only poll slowly as a safety net.
 @MainActor
 final class PlayerModel: ObservableObject {
     @Published private(set) var nowPlaying: NowPlaying = .empty
-    @Published var artwork: NSImage?
+    @Published private(set) var artwork: NSImage?
 
     private var lastArtworkURL: URL?
     private var timer: Timer?
+    private var refreshPending = false
+    private var volumeWork: DispatchWorkItem?
 
     func start() {
-        DistributedNotificationCenter.default().addObserver(
+        let distributed = DistributedNotificationCenter.default()
+        distributed.addObserver(
             forName: Notification.Name("com.spotify.client.PlaybackStateChanged"),
             object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
-        // Slow safety-net poll to catch seeks and volume changes.
-        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+
+        // Commands coming from widget buttons.
+        for command in SpotifyScript.Command.allCases {
+            distributed.addObserver(forName: command.notificationName, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.perform(command) }
+            }
+        }
+
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
+        timer?.tolerance = 1
         refresh()
     }
 
     func refresh() {
-        let np = SpotifyScript.fetch() ?? .empty
-        guard np != nowPlaying else { return }
-        let trackChanged = np.trackID != nowPlaying.trackID || np.state != nowPlaying.state
+        guard !refreshPending else { return }
+        refreshPending = true
+        SpotifyScript.fetch { [weak self] np in
+            guard let self else { return }
+            self.refreshPending = false
+            self.apply(np ?? .empty)
+        }
+    }
+
+    private func apply(_ np: NowPlaying) {
+        // Ignore tiny position drift so views don't re-render every poll.
+        var comparable = np
+        comparable.updatedAt = nowPlaying.updatedAt
+        if abs(np.livePosition() - nowPlaying.livePosition()) < 1.5 { comparable.position = nowPlaying.position }
+        guard comparable != nowPlaying else { return }
+
+        let reloadWidget = np.trackID != nowPlaying.trackID || np.state != nowPlaying.state
         nowPlaying = np
         SharedStore.save(np)
-        if trackChanged { WidgetCenter.shared.reloadAllTimelines() }
-        loadArtwork(np.artworkURL)
+        loadArtwork(np.artworkURL, reloadWidget: reloadWidget)
+        if reloadWidget { WidgetCenter.shared.reloadAllTimelines() }
     }
 
-    // MARK: Controls
+    // MARK: Controls (optimistic: the UI updates instantly, then confirms with Spotify)
 
-    func playPause() { SpotifyScript.send(.playpause); refreshSoon() }
+    func perform(_ command: SpotifyScript.Command) {
+        switch command {
+        case .playpause: playPause()
+        case .play: SpotifyScript.send(.play); refreshSoon()
+        case .pause: SpotifyScript.send(.pause); refreshSoon()
+        case .next: next()
+        case .previous: previous()
+        }
+    }
+
+    func playPause() {
+        var np = nowPlaying
+        if np.state != .stopped {
+            np.position = np.livePosition()
+            np.state = np.isPlaying ? .paused : .playing
+            np.updatedAt = .now
+            nowPlaying = np
+        }
+        SpotifyScript.send(.playpause)
+        refreshSoon()
+    }
+
     func next() { SpotifyScript.send(.next); refreshSoon() }
     func previous() { SpotifyScript.send(.previous); refreshSoon() }
+
     func seek(to fraction: Double) {
-        SpotifyScript.seek(to: fraction * nowPlaying.duration); refreshSoon()
+        let seconds = fraction * nowPlaying.duration
+        nowPlaying.position = seconds
+        nowPlaying.updatedAt = .now
+        SpotifyScript.seek(to: seconds)
+        refreshSoon()
     }
-    func setVolume(_ v: Int) { SpotifyScript.setVolume(v); refreshSoon() }
-    func toggleShuffle() { SpotifyScript.setShuffle(!nowPlaying.shuffling); refreshSoon() }
-    func toggleRepeat() { SpotifyScript.setRepeat(!nowPlaying.repeating); refreshSoon() }
+
+    /// Updates instantly, but only sends to Spotify once the slider settles.
+    func setVolume(_ v: Int) {
+        nowPlaying.volume = v
+        volumeWork?.cancel()
+        let work = DispatchWorkItem { SpotifyScript.setVolume(v) }
+        volumeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
+    }
+
+    func toggleShuffle() {
+        nowPlaying.shuffling.toggle()
+        SpotifyScript.setShuffle(nowPlaying.shuffling)
+        refreshSoon()
+    }
+
+    func toggleRepeat() {
+        nowPlaying.repeating.toggle()
+        SpotifyScript.setRepeat(nowPlaying.repeating)
+        refreshSoon()
+    }
 
     private func refreshSoon() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.refresh() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.refresh() }
     }
 
-    private func loadArtwork(_ url: URL?) {
+    private func loadArtwork(_ url: URL?, reloadWidget: Bool) {
         guard url != lastArtworkURL else { return }
         lastArtworkURL = url
-        guard let url else { artwork = nil; return }
+        guard let url else {
+            artwork = nil
+            SharedStore.saveArtwork(nil)
+            return
+        }
         Task {
             let data = try? await URLSession.shared.data(from: url).0
-            if url == lastArtworkURL { artwork = data.flatMap(NSImage.init(data:)) }
+            guard url == lastArtworkURL else { return }
+            withAnimation(.easeInOut(duration: 0.25)) { artwork = data.flatMap(NSImage.init(data:)) }
+            SharedStore.saveArtwork(data)
+            WidgetCenter.shared.reloadAllTimelines()
         }
     }
 }

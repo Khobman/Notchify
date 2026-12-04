@@ -4,9 +4,13 @@ import SwiftUI
 /// expands into full controls on hover.
 struct NotchView: View {
     @ObservedObject var player: PlayerModel
+    @ObservedObject var state: NotchState
     let notch: CGSize
-    @State private var expanded = false
-    @AppStorage("expandOnHover") private var expandOnHover = true
+    /// Brief "peek" when the track changes, like a Live Activity update.
+    @State private var peeking = false
+
+    private var expanded: Bool { state.expanded }
+    private let hasNotch = NSScreen.builtIn != nil
 
     private var np: NowPlaying { player.nowPlaying }
 
@@ -15,6 +19,8 @@ struct NotchView: View {
             ZStack(alignment: .top) {
                 NotchShape(cornerRadius: expanded ? 28 : 10)
                     .fill(.black)
+                    // Without a physical notch, hide the pill entirely when nothing is playing.
+                    .opacity(!hasNotch && np.state == .stopped && !expanded ? 0 : 1)
                     .frame(width: expanded ? NotchWindowController.expandedSize.width : collapsedWidth,
                            height: expanded ? NotchWindowController.expandedSize.height : notch.height)
                     .shadow(color: .black.opacity(expanded ? 0.4 : 0), radius: 12, y: 6)
@@ -22,23 +28,36 @@ struct NotchView: View {
                 if expanded { expandedContent.transition(.opacity) }
                 else if np.state != .stopped { compactContent.transition(.opacity) }
             }
-            .contentShape(Rectangle())
-            .onHover { hovering in
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { expanded = hovering && expandOnHover }
+            .onTapGesture {
+                if !expanded { withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { state.expanded = true } }
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onAppear { state.hitSize = CGSize(width: collapsedWidth, height: notch.height) }
+        .onChange(of: collapsedWidth) { _, w in state.hitSize = CGSize(width: w, height: notch.height) }
+        .onChange(of: np.trackID) { _, id in
+            guard !id.isEmpty, !expanded else { return }
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) { peeking = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { peeking = false }
+            }
+        }
     }
 
     private var collapsedWidth: CGFloat {
-        np.state == .stopped ? notch.width : notch.width + 90
+        if np.state == .stopped { return hasNotch ? notch.width : 0 }
+        return notch.width + (peeking ? 240 : 90)
     }
 
     // Album art on the left wing, equaliser on the right wing.
     private var compactContent: some View {
         HStack {
             ArtworkView(image: player.artwork, size: notch.height - 10, radius: 5)
+            if peeking {
+                Text(np.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                    .lineLimit(1).transition(.opacity)
+            }
             Spacer()
             EqualizerView(active: np.isPlaying).frame(width: 18, height: notch.height - 14)
         }
@@ -85,30 +104,43 @@ struct ControlsRow: View {
 
 struct ProgressScrubber: View {
     @ObservedObject var player: PlayerModel
+    @State private var dragFraction: Double?
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
             let np = player.nowPlaying
-            let pos = np.livePosition(at: ctx.date)
+            let live = np.duration > 0 ? np.livePosition(at: ctx.date) / np.duration : 0
+            let fraction = dragFraction ?? live
             HStack(spacing: 8) {
-                Text(format(pos)).font(.caption2.monospacedDigit())
+                Text(format(fraction * np.duration)).font(.caption2.monospacedDigit())
+                    .frame(width: 34, alignment: .trailing)
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.2))
-                        Capsule().fill(.white)
-                            .frame(width: np.duration > 0 ? geo.size.width * pos / np.duration : 0)
+                        Capsule().fill(.quaternary)
+                        Capsule().fill(.primary).frame(width: geo.size.width * fraction)
                     }
+                    .frame(height: dragFraction == nil ? 4 : 7)
+                    .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onEnded { v in
-                        player.seek(to: max(0, min(1, v.location.x / geo.size.width)))
-                    })
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { v in dragFraction = clamp(v.location.x / geo.size.width) }
+                        .onEnded { v in
+                            player.seek(to: clamp(v.location.x / geo.size.width))
+                            dragFraction = nil
+                        })
+                    .animation(.easeOut(duration: 0.15), value: dragFraction == nil)
                 }
-                .frame(height: 4)
+                .frame(height: 12)
                 Text(format(np.duration)).font(.caption2.monospacedDigit())
+                    .frame(width: 34, alignment: .leading)
             }
+            .disabled(np.duration == 0)
         }
     }
+    private func clamp(_ x: Double) -> Double { max(0, min(1, x)) }
     private func format(_ t: TimeInterval) -> String {
-        String(format: "%d:%02d", Int(t) / 60, Int(t) % 60)
+        let t = max(0, t.isFinite ? t : 0)
+        return String(format: "%d:%02d", Int(t) / 60, Int(t) % 60)
     }
 }
 
@@ -120,7 +152,7 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: name).font(.system(size: size, weight: .semibold))
-                .foregroundStyle(active ? Color.green : .white)
+                .foregroundStyle(active ? AnyShapeStyle(Color.green) : AnyShapeStyle(.primary))
                 .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.plain)

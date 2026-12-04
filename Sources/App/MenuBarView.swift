@@ -25,6 +25,8 @@ struct MenuBarView: View {
             Divider()
             HStack {
                 SettingsLink { Text("Settings…") }
+                    // Menu bar apps must activate first or the window opens behind others.
+                    .simultaneousGesture(TapGesture().onEnded { NSApp.activate(ignoringOtherApps: true) })
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
             }

@@ -40,6 +40,23 @@ enum SharedStore {
         defaults?.set(data, forKey: key)
     }
 
+    /// Album art is written to the shared container by the app so the widget
+    /// doesn't need network access.
+    static var artworkFile: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID)?
+            .appendingPathComponent("artwork.jpg")
+    }
+
+    static func saveArtwork(_ data: Data?) {
+        guard let url = artworkFile else { return }
+        if let data { try? data.write(to: url, options: .atomic) }
+        else { try? FileManager.default.removeItem(at: url) }
+    }
+
+    static func loadArtworkData() -> Data? {
+        artworkFile.flatMap { try? Data(contentsOf: $0) }
+    }
+
     static func load() -> NowPlaying {
         guard let data = defaults?.data(forKey: key),
               let value = try? JSONDecoder().decode(NowPlaying.self, from: data) else { return .empty }

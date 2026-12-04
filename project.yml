@@ -51,5 +51,3 @@ targets:
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.application-groups: [group.com.khobman.notchify]
-        com.apple.security.automation.apple-events: true
-        com.apple.security.temporary-exception.apple-events: [com.spotify.client]

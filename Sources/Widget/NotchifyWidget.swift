@@ -13,19 +13,14 @@ struct Provider: TimelineProvider {
         Entry(date: .now, nowPlaying: .init(title: "Song Title", artist: "Artist", state: .playing), artwork: nil)
     }
     func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
-        completion(Entry(date: .now, nowPlaying: SharedStore.load(), artwork: nil))
+        completion(Entry(date: .now, nowPlaying: SharedStore.load(),
+                         artwork: SharedStore.loadArtworkData().flatMap(NSImage.init(data:))))
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
-        let np = SpotifyScript.fetch() ?? SharedStore.load()
-        Task {
-            var art: NSImage?
-            if let url = np.artworkURL, let data = try? await URLSession.shared.data(from: url).0 {
-                art = NSImage(data: data)
-            }
-            let entry = Entry(date: .now, nowPlaying: np, artwork: art)
-            // The app reloads timelines on track changes; this is just a fallback refresh.
-            completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(60))))
-        }
+        // The app writes state and artwork to the shared container and reloads us on changes.
+        let art = SharedStore.loadArtworkData().flatMap(NSImage.init(data:))
+        let entry = Entry(date: .now, nowPlaying: SharedStore.load(), artwork: art)
+        completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(15 * 60))))
     }
 }
 
@@ -73,7 +68,8 @@ struct NotchifyWidgetView: View {
                 Text(np.album).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
                 Spacer(minLength: 0)
                 if np.isPlaying, np.duration > 0 {
-                    ProgressView(timerInterval: entry.date.addingTimeInterval(-np.position)...entry.date.addingTimeInterval(np.duration - np.position),
+                    let start = np.updatedAt.addingTimeInterval(-np.position)
+                    ProgressView(timerInterval: start...start.addingTimeInterval(np.duration),
                                  countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
                         .tint(.green)
                 }
