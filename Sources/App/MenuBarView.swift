@@ -1,5 +1,6 @@
 import SwiftUI
 import WidgetKit
+import ServiceManagement
 
 struct MenuBarView: View {
     @ObservedObject var player: PlayerModel
@@ -78,8 +79,18 @@ struct SettingsView: View {
     @AppStorage("lockScreenPlayerOnlyWhenPlaying") private var lockOnlyWhenPlaying = true
     @AppStorage(ArtworkStyle.storageKey, store: SharedStore.defaults) private var style: ArtworkStyle = .vinyl
 
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var loginItemError: String?
+
     var body: some View {
         Form {
+            Section("General") {
+                Toggle("Launch at login", isOn: $launchAtLogin)
+                    .onChange(of: launchAtLogin) { _, enabled in setLaunchAtLogin(enabled) }
+                if let loginItemError {
+                    Text(loginItemError).font(.caption).foregroundStyle(.red)
+                }
+            }
             Section("Album art") {
                 Picker("Style", selection: $style) {
                     ForEach(ArtworkStyle.allCases) { Text($0.label).tag($0) }
@@ -97,6 +108,20 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 400, height: 380)
+        .frame(width: 400, height: 460)
+        .onAppear { launchAtLogin = SMAppService.mainApp.status == .enabled }
+    }
+
+    /// Registers or removes Notchify as a login item. Reverts the toggle if macOS refuses.
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        let service = SMAppService.mainApp
+        guard enabled != (service.status == .enabled) else { return }
+        do {
+            if enabled { try service.register() } else { try service.unregister() }
+            loginItemError = nil
+        } catch {
+            loginItemError = "Couldn't change login item: \(error.localizedDescription)"
+            launchAtLogin = service.status == .enabled
+        }
     }
 }
