@@ -36,10 +36,12 @@ final class LockScreenController {
 
     private func show() {
         guard let screen = NSScreen.builtIn ?? NSScreen.main else { return }
-        let size = CGSize(width: 420, height: 150)
+        // View size plus the padding reserved for its glow.
+        let size = CGSize(width: LockScreenPlayerView.size.width + 60,
+                          height: LockScreenPlayerView.size.height + 60)
         // Lower third of the screen, clear of the clock and the password field.
         let frame = CGRect(x: screen.frame.midX - size.width / 2,
-                           y: screen.frame.minY + screen.frame.height * 0.22,
+                           y: screen.frame.minY + screen.frame.height * 0.20,
                            width: size.width, height: size.height)
 
         let panel = window ?? makePanel()

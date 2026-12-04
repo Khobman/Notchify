@@ -8,6 +8,7 @@ struct NotchView: View {
     let notch: CGSize
     /// Brief "peek" when the track changes, like a Live Activity update.
     @State private var peeking = false
+    @AppStorage(ArtworkStyle.storageKey, store: SharedStore.defaults) private var style: ArtworkStyle = .vinyl
 
     private var expanded: Bool { state.expanded }
     private let hasNotch = NSScreen.builtIn != nil
@@ -23,6 +24,15 @@ struct NotchView: View {
                     .opacity(!hasNotch && np.state == .stopped && !expanded ? 0 : 1)
                     .frame(width: expanded ? NotchWindowController.expandedSize.width : collapsedWidth,
                            height: expanded ? NotchWindowController.expandedSize.height : notch.height)
+                    .overlay(alignment: .top) {
+                        // Faint wash of the album colour at the bottom of the expanded island.
+                        if expanded {
+                            NotchShape(cornerRadius: 28)
+                                .fill(LinearGradient(colors: [.clear, player.palette.accent.opacity(0.18)],
+                                                     startPoint: .top, endPoint: .bottom))
+                                .transition(.opacity)
+                        }
+                    }
                     .shadow(color: .black.opacity(expanded ? 0.4 : 0), radius: 12, y: 6)
 
                 if expanded { expandedContent.transition(.opacity) }
@@ -34,6 +44,7 @@ struct NotchView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environment(\.albumPalette, player.palette)
         .onAppear { state.hitSize = CGSize(width: collapsedWidth, height: notch.height) }
         .onChange(of: collapsedWidth) { _, w in state.hitSize = CGSize(width: w, height: notch.height) }
         .onChange(of: np.trackID) { _, id in
@@ -53,7 +64,10 @@ struct NotchView: View {
     // Album art on the left wing, equaliser on the right wing.
     private var compactContent: some View {
         HStack {
-            ArtworkView(image: player.artwork, size: notch.height - 10, radius: 5)
+            // Sleeve is too wide for the notch wing, so it shows as a record there.
+            ArtworkView(image: player.artwork, size: notch.height - 8, radius: 5,
+                        style: style == .cover ? .cover : .vinyl,
+                        isPlaying: np.isPlaying, trackID: np.trackID)
             if peeking {
                 Text(np.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
                     .lineLimit(1).transition(.opacity)
@@ -66,15 +80,24 @@ struct NotchView: View {
     }
 
     private var expandedContent: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 14) {
-                ArtworkView(image: player.artwork, size: 72, radius: 12)
+        VStack(spacing: 10) {
+            HStack(spacing: 16) {
+                ArtworkView(image: player.artwork, size: 84, radius: 14, style: style,
+                            isPlaying: np.isPlaying, trackID: np.trackID)
+                    .background(
+                        // Soft glow in the album's colour behind the art.
+                        Circle().fill(player.palette.accent.opacity(0.35))
+                            .frame(width: 120, height: 120).blur(radius: 30)
+                    )
+                    .animation(.spring(response: 0.5, dampingFraction: 0.8), value: np.trackID)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(np.title).font(.headline).lineLimit(1)
+                    Text(np.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                        .contentTransition(.opacity)
                     Text(np.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     Text(np.album).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
                 }
-                Spacer()
+                .animation(.easeInOut(duration: 0.25), value: np.trackID)
+                Spacer(minLength: 0)
                 EqualizerView(active: np.isPlaying).frame(width: 24, height: 22)
             }
             ProgressScrubber(player: player)
@@ -82,8 +105,8 @@ struct NotchView: View {
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 24)
-        .padding(.top, notch.height + 6)
-        .padding(.bottom, 14)
+        .padding(.top, notch.height + 4)
+        .padding(.bottom, 12)
         .frame(width: NotchWindowController.expandedSize.width)
     }
 }
@@ -104,6 +127,7 @@ struct ControlsRow: View {
 
 struct ProgressScrubber: View {
     @ObservedObject var player: PlayerModel
+    @Environment(\.albumPalette) private var palette
     @State private var dragFraction: Double?
 
     var body: some View {
@@ -117,7 +141,11 @@ struct ProgressScrubber: View {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(.quaternary)
-                        Capsule().fill(.primary).frame(width: geo.size.width * fraction)
+                        Capsule()
+                            .fill(LinearGradient(colors: [palette.accent.opacity(0.8), palette.accent],
+                                                 startPoint: .leading, endPoint: .trailing))
+                            .frame(width: geo.size.width * fraction)
+                            .shadow(color: palette.accent.opacity(0.6), radius: 4)
                     }
                     .frame(height: dragFraction == nil ? 4 : 7)
                     .frame(maxHeight: .infinity)
@@ -145,6 +173,7 @@ struct ProgressScrubber: View {
 }
 
 struct IconButton: View {
+    @Environment(\.albumPalette) private var palette
     let name: String; let size: CGFloat; let active: Bool; let action: () -> Void
     init(_ name: String, size: CGFloat = 15, active: Bool = false, action: @escaping () -> Void) {
         self.name = name; self.size = size; self.active = active; self.action = action
@@ -152,33 +181,22 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: name).font(.system(size: size, weight: .semibold))
-                .foregroundStyle(active ? AnyShapeStyle(Color.green) : AnyShapeStyle(.primary))
+                .foregroundStyle(active ? AnyShapeStyle(palette.accent) : AnyShapeStyle(.primary))
                 .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.plain)
     }
 }
 
-struct ArtworkView: View {
-    let image: NSImage?; let size: CGFloat; let radius: CGFloat
-    var body: some View {
-        Group {
-            if let image { Image(nsImage: image).resizable() }
-            else { Color.gray.opacity(0.3).overlay(Image(systemName: "music.note")) }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-    }
-}
-
 struct EqualizerView: View {
     let active: Bool
+    @Environment(\.albumPalette) private var palette
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.12, paused: !active)) { ctx in
             HStack(alignment: .bottom, spacing: 2) {
                 ForEach(0..<4) { i in
                     let t = ctx.date.timeIntervalSinceReferenceDate * (2 + Double(i))
-                    Capsule().fill(.green)
+                    Capsule().fill(palette.accent)
                         .frame(height: active ? CGFloat(4 + 14 * abs(sin(t))) : 3)
                 }
             }

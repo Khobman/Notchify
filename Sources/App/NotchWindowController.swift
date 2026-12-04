@@ -14,7 +14,7 @@ final class NotchState: ObservableObject {
 /// On Macs without a notch it sits at the top centre as a floating pill.
 @MainActor
 final class NotchWindowController {
-    static let expandedSize = CGSize(width: 520, height: 190)
+    static let expandedSize = CGSize(width: 540, height: 204)
 
     private let panel: NSPanel
     private let state = NotchState()

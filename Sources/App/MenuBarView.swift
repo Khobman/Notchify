@@ -1,28 +1,34 @@
 import SwiftUI
+import WidgetKit
 
 struct MenuBarView: View {
     @ObservedObject var player: PlayerModel
+    @AppStorage(ArtworkStyle.storageKey, store: SharedStore.defaults) private var style: ArtworkStyle = .vinyl
+
+    private var np: NowPlaying { player.nowPlaying }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                ArtworkView(image: player.artwork, size: 48, radius: 8)
-                VStack(alignment: .leading) {
-                    Text(player.nowPlaying.title.isEmpty ? "Spotify isn't playing" : player.nowPlaying.title)
-                        .font(.headline).lineLimit(1)
-                    Text(player.nowPlaying.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                }
+        VStack(spacing: 14) {
+            hero
+            VStack(spacing: 3) {
+                Text(np.title.isEmpty ? "Spotify isn't playing" : np.title)
+                    .font(.system(size: 16, weight: .bold)).lineLimit(1)
+                Text(np.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
+            .animation(.easeInOut(duration: 0.25), value: np.trackID)
             ProgressScrubber(player: player)
             ControlsRow(player: player).frame(maxWidth: .infinity)
-            HStack {
-                Image(systemName: "speaker.fill")
+            HStack(spacing: 8) {
+                Image(systemName: "speaker.fill").font(.caption)
                 Slider(value: Binding(
                     get: { Double(player.nowPlaying.volume) },
                     set: { player.setVolume(Int($0)) }
                 ), in: 0...100)
-                Image(systemName: "speaker.wave.3.fill")
+                .tint(player.palette.accent)
+                Image(systemName: "speaker.wave.3.fill").font(.caption)
             }
-            Divider()
+            .foregroundStyle(.secondary)
+            Divider().overlay(.white.opacity(0.15))
             HStack {
                 SettingsLink { Text("Settings…") }
                     // Menu bar apps must activate first or the window opens behind others.
@@ -30,29 +36,67 @@ struct MenuBarView: View {
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
             }
+            .buttonStyle(.plain)
+            .font(.callout)
+            .foregroundStyle(.secondary)
         }
-        .padding(16)
-        .frame(width: 300)
-        .background(Color.black.opacity(0.001))
+        .foregroundStyle(.white)
+        .padding(18)
+        .frame(width: 320)
+        .background(AmbientArtwork(image: player.artwork, palette: player.palette, blur: 45, dim: 0.5))
+        .environment(\.colorScheme, .dark)
+        .environment(\.albumPalette, player.palette)
+        .animation(.easeInOut(duration: 0.45), value: player.palette)
+    }
+
+    /// Large artwork at the top of the popover.
+    @ViewBuilder private var hero: some View {
+        switch style {
+        case .cover:
+            ArtworkView(image: player.artwork, size: 284, radius: 16, style: .cover, trackID: np.trackID)
+                .animation(.spring(response: 0.5, dampingFraction: 0.8), value: np.trackID)
+        case .vinyl:
+            ZStack(alignment: .topTrailing) {
+                ArtworkView(image: player.artwork, size: 236, style: .vinyl,
+                            isPlaying: np.isPlaying, trackID: np.trackID)
+                    .frame(maxWidth: .infinity)
+                Tonearm(onRecord: np.isPlaying, length: 150).offset(x: -6, y: -6)
+            }
+            .frame(height: 240)
+        case .sleeve:
+            ArtworkView(image: player.artwork, size: 190, radius: 6, style: .sleeve,
+                        isPlaying: np.isPlaying, trackID: np.trackID)
+                .frame(maxWidth: .infinity)
+                .frame(height: 200)
+        }
     }
 }
 
 struct SettingsView: View {
     @AppStorage("expandOnHover") private var expandOnHover = true
-    @AppStorage("showOnExternalDisplays") private var showOnExternal = false
     @AppStorage("lockScreenPlayer") private var lockScreenPlayer = true
     @AppStorage("lockScreenPlayerOnlyWhenPlaying") private var lockOnlyWhenPlaying = true
+    @AppStorage(ArtworkStyle.storageKey, store: SharedStore.defaults) private var style: ArtworkStyle = .vinyl
+
     var body: some View {
         Form {
-            Toggle("Expand notch on hover", isOn: $expandOnHover)
-            Toggle("Show pill on external displays", isOn: $showOnExternal)
+            Section("Album art") {
+                Picker("Style", selection: $style) {
+                    ForEach(ArtworkStyle.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.radioGroup)
+                .onChange(of: style) { _, _ in WidgetCenter.shared.reloadAllTimelines() }
+            }
+            Section("Notch") {
+                Toggle("Expand notch on hover", isOn: $expandOnHover)
+            }
             Section("Lock screen (experimental)") {
                 Toggle("Show player on the lock screen", isOn: $lockScreenPlayer)
                 Toggle("Only when Spotify has a track loaded", isOn: $lockOnlyWhenPlaying)
                     .disabled(!lockScreenPlayer)
             }
         }
-        .padding(20)
-        .frame(width: 360)
+        .formStyle(.grouped)
+        .frame(width: 400, height: 380)
     }
 }

@@ -8,6 +8,8 @@ import WidgetKit
 final class PlayerModel: ObservableObject {
     @Published private(set) var nowPlaying: NowPlaying = .empty
     @Published private(set) var artwork: NSImage?
+    /// Colours sampled from the current cover, animated between tracks.
+    @Published private(set) var palette: AlbumPalette = SharedStore.loadPalette()
 
     private var lastArtworkURL: URL?
     private var timer: Timer?
@@ -121,19 +123,36 @@ final class PlayerModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.refresh() }
     }
 
+    /// Spotify hands out 640 px covers via AppleScript. Cached so skipping back and forth is instant.
+    private static let artworkCache = NSCache<NSURL, NSData>()
+
+    private static func fetchArtwork(_ url: URL) async -> Data? {
+        if let cached = artworkCache.object(forKey: url as NSURL) { return cached as Data }
+        guard let data = try? await URLSession.shared.data(from: url).0 else { return nil }
+        artworkCache.setObject(data as NSData, forKey: url as NSURL)
+        return data
+    }
+
     private func loadArtwork(_ url: URL?, reloadWidget: Bool) {
         guard url != lastArtworkURL else { return }
         lastArtworkURL = url
         guard let url else {
-            artwork = nil
+            withAnimation(.easeInOut(duration: 0.4)) { artwork = nil; palette = .fallback }
             SharedStore.saveArtwork(nil)
+            SharedStore.savePalette(.fallback)
             return
         }
         Task {
-            let data = try? await URLSession.shared.data(from: url).0
+            let data = await Self.fetchArtwork(url)
             guard url == lastArtworkURL else { return }
-            withAnimation(.easeInOut(duration: 0.25)) { artwork = data.flatMap(NSImage.init(data:)) }
+            let image = data.flatMap(NSImage.init(data:))
+            let newPalette = image.map(AlbumPalette.extract(from:)) ?? .fallback
+            withAnimation(.easeInOut(duration: 0.45)) {
+                artwork = image
+                palette = newPalette
+            }
             SharedStore.saveArtwork(data)
+            SharedStore.savePalette(newPalette)
             WidgetCenter.shared.reloadAllTimelines()
         }
     }

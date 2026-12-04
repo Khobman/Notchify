@@ -6,6 +6,8 @@ struct Entry: TimelineEntry {
     let date: Date
     let nowPlaying: NowPlaying
     let artwork: NSImage?
+    var palette: AlbumPalette = SharedStore.loadPalette()
+    var style: ArtworkStyle = .current
 }
 
 struct Provider: TimelineProvider {
@@ -28,75 +30,99 @@ struct NotchifyWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: Entry
     private var np: NowPlaying { entry.nowPlaying }
+    private var palette: AlbumPalette { entry.palette }
+    private var style: ArtworkStyle { entry.style }
 
     var body: some View {
         Group {
             switch family {
             case .systemSmall: small
+            case .systemLarge: large
             default: medium
             }
         }
         .containerBackground(for: .widget) {
-            ZStack {
-                if let art = entry.artwork { Image(nsImage: art).resizable().blur(radius: 40) }
-                Color.black.opacity(0.55)
+            if family == .systemSmall {
+                // Small widget is the cover itself, full bleed.
+                ZStack {
+                    if let art = entry.artwork {
+                        Image(nsImage: art).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+                    } else {
+                        LinearGradient(colors: [palette.accent, palette.background],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                    }
+                    LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
+                }
+            } else {
+                AmbientArtwork(image: entry.artwork, palette: palette, blur: 40, dim: 0.4)
             }
         }
         .foregroundStyle(.white)
+        .environment(\.albumPalette, palette)
     }
 
-    private var art: some View {
-        ArtTile(image: entry.artwork)
+    /// Widgets can't animate continuously, so the record is drawn at a still angle.
+    private func artwork(_ size: CGFloat) -> some View {
+        ArtworkView(image: entry.artwork, size: size, radius: size * 0.1, style: style,
+                    isPlaying: np.isPlaying, animated: false)
     }
+
+    private var title: String { np.title.isEmpty ? "Not playing" : np.title }
 
     private var small: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            art.frame(width: 56, height: 56)
-            Text(np.title.isEmpty ? "Not playing" : np.title).font(.headline).lineLimit(1)
-            Text(np.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        VStack(alignment: .leading, spacing: 2) {
             Spacer(minLength: 0)
-            buttons
+            Text(title).font(.system(size: 14, weight: .bold)).lineLimit(1)
+            Text(np.artist).font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+            buttons(size: 14).padding(.top, 6)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var medium: some View {
         HStack(spacing: 14) {
-            art.frame(width: 110, height: 110)
+            artwork(style == .sleeve ? 96 : 118)
             VStack(alignment: .leading, spacing: 4) {
-                Text(np.title.isEmpty ? "Not playing" : np.title).font(.headline).lineLimit(2)
+                Text(title).font(.system(size: 15, weight: .bold)).lineLimit(2)
                 Text(np.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 Text(np.album).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
                 Spacer(minLength: 0)
-                if np.isPlaying, np.duration > 0 {
-                    let start = np.updatedAt.addingTimeInterval(-np.position)
-                    ProgressView(timerInterval: start...start.addingTimeInterval(np.duration),
-                                 countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
-                        .tint(.green)
-                }
-                buttons
+                progress
+                buttons(size: 15)
             }
         }
     }
 
-    private var buttons: some View {
-        HStack(spacing: 18) {
+    private var large: some View {
+        VStack(spacing: 12) {
+            artwork(style == .sleeve ? 170 : 210)
+                .frame(maxWidth: .infinity)
+            VStack(spacing: 3) {
+                Text(title).font(.system(size: 18, weight: .bold)).lineLimit(1)
+                Text(np.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            progress
+            buttons(size: 18)
+        }
+    }
+
+    @ViewBuilder private var progress: some View {
+        if np.isPlaying, np.duration > 0 {
+            let start = np.updatedAt.addingTimeInterval(-np.position)
+            ProgressView(timerInterval: start...start.addingTimeInterval(np.duration),
+                         countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
+                .tint(palette.accent)
+        }
+    }
+
+    private func buttons(size: CGFloat) -> some View {
+        HStack(spacing: size * 1.3) {
             Button(intent: PreviousTrackIntent()) { Image(systemName: "backward.fill") }
             Button(intent: PlayPauseIntent()) { Image(systemName: np.isPlaying ? "pause.fill" : "play.fill") }
             Button(intent: NextTrackIntent()) { Image(systemName: "forward.fill") }
         }
         .buttonStyle(.plain)
-        .font(.system(size: 15, weight: .semibold))
-    }
-}
-
-struct ArtTile: View {
-    let image: NSImage?
-    var body: some View {
-        Group {
-            if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
-            else { Color.gray.opacity(0.3).overlay(Image(systemName: "music.note")) }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .font(.system(size: size, weight: .semibold))
     }
 }
 
@@ -108,6 +134,6 @@ struct NotchifyWidget: Widget {
         }
         .configurationDisplayName("Spotify Now Playing")
         .description("Album art and playback controls for Spotify.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }

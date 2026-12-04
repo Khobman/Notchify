@@ -57,6 +57,19 @@ enum SharedStore {
         artworkFile.flatMap { try? Data(contentsOf: $0) }
     }
 
+    private static let paletteKey = "albumPalette"
+
+    static func savePalette(_ palette: AlbumPalette) {
+        guard let data = try? JSONEncoder().encode(palette) else { return }
+        defaults?.set(data, forKey: paletteKey)
+    }
+
+    static func loadPalette() -> AlbumPalette {
+        guard let data = defaults?.data(forKey: paletteKey),
+              let value = try? JSONDecoder().decode(AlbumPalette.self, from: data) else { return .fallback }
+        return value
+    }
+
     static func load() -> NowPlaying {
         guard let data = defaults?.data(forKey: key),
               let value = try? JSONDecoder().decode(NowPlaying.self, from: data) else { return .empty }
