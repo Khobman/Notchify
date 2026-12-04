@@ -38,10 +38,17 @@ struct MenuBarView: View {
 struct SettingsView: View {
     @AppStorage("expandOnHover") private var expandOnHover = true
     @AppStorage("showOnExternalDisplays") private var showOnExternal = false
+    @AppStorage("lockScreenPlayer") private var lockScreenPlayer = true
+    @AppStorage("lockScreenPlayerOnlyWhenPlaying") private var lockOnlyWhenPlaying = true
     var body: some View {
         Form {
             Toggle("Expand notch on hover", isOn: $expandOnHover)
             Toggle("Show pill on external displays", isOn: $showOnExternal)
+            Section("Lock screen (experimental)") {
+                Toggle("Show player on the lock screen", isOn: $lockScreenPlayer)
+                Toggle("Only when Spotify has a track loaded", isOn: $lockOnlyWhenPlaying)
+                    .disabled(!lockScreenPlayer)
+            }
         }
         .padding(20)
         .frame(width: 360)

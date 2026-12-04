@@ -4,11 +4,9 @@ Working name **Notchify** (rename any time). A native Swift/SwiftUI macOS app fo
 
 ## What macOS allows (honest limits)
 
-- **Lock screen:** third-party apps cannot draw custom UI or add buttons on the macOS lock screen.
-  What *does* appear there is the system Now Playing card, which Spotify's own app already feeds
-  (title, art, play/pause, skip, scrub). Notchify can't replace or restyle it. We can make sure
-  everything stays in sync and add "lock-screen-adjacent" features: media keys, a global hotkey HUD,
-  and Control Center / desktop widgets that are visible as soon as you unlock.
+- **Lock screen:** Apple offers no public way to add UI to the macOS lock screen. Notchify uses a
+  workaround (see "Lock screen player" below). The system Now Playing card that Spotify already
+  feeds stays as it is.
 - **Notch:** there is no public API for the notch. Apps like this place a borderless window over the
   menu bar at the notch position. That's what we do. It works well, but it is a window, not a system feature.
 - **MediaRemote (private framework):** Apple blocked third-party access in macOS 15.4+. We avoid it
@@ -18,6 +16,28 @@ Working name **Notchify** (rename any time). A native Swift/SwiftUI macOS app fo
   interactive buttons via App Intents. They refresh on a budget, so the progress bar is approximate.
 - **App Store:** the Apple Events exception entitlement makes App Store approval uncertain.
   Plan is direct distribution (signed + notarized DMG).
+
+## Lock screen player (experimental)
+
+When the Mac locks (`com.apple.screenIsLocked`), Notchify shows a glassy now-playing card with art,
+scrubber and controls on top of the lock screen, and removes it on unlock. It works by placing the
+window in a private window-server space at the "notification centre at screen lock" level, using the
+private SkyLight framework (`SLSSpaceCreate`, `SLSSpaceSetAbsoluteLevel`, `SLSShowSpaces`,
+`SLSSpaceAddWindowsAndRemoveFromSpaces`). The same technique is used by MediaMate, WidgetScreen and
+Lakr233/SkyLightWindow (MIT, which this code is adapted from).
+
+Trade-offs:
+- Private API: Apple can break it in any macOS update. Symbols are looked up at runtime, so the
+  feature switches itself off instead of crashing. Not allowed on the Mac App Store.
+- Untested here: whether the buttons accept clicks while locked needs checking on a real Mac.
+  If they don't, the card still shows info, and media keys keep working.
+- Can be turned off in Settings.
+
+Other lock-screen ideas, not built yet:
+- Take over the system Now Playing card (play silent audio to become the "now playing" app, then
+  publish Spotify's info through `MPNowPlayingInfoCenter`). That would let us add like/shuffle
+  commands, but it fights Spotify for the card, so it's risky.
+- More cards on the lock screen: up next, lyrics, Spotify Connect device.
 
 ## Architecture
 
@@ -38,6 +58,7 @@ Spotify.app ──AppleScript──▶ SpotifyScript ◀── App Intents (widg
 ## Roadmap
 
 **v0.1 (scaffolded now)**
+- Lock screen player card (experimental, private API)
 - Notch overlay: compact art + live equaliser around the notch, hover to expand into full player
   (art, title, scrubber, shuffle/prev/play/next/repeat)
 - Floating pill fallback on Macs without a notch

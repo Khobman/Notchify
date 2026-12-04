@@ -14,13 +14,17 @@ struct NotchifyApp: App {
     }
 }
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let player = PlayerModel()
     private var notch: NotchWindowController?
+    private var lockScreen: LockScreenController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         player.start()
         notch = NotchWindowController(player: player)
         notch?.show()
+        lockScreen = LockScreenController(player: player)
+        lockScreen?.start()
     }
 }
