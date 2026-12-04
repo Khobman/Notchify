@@ -1,56 +1,138 @@
 import SwiftUI
 
-/// Now-playing card drawn over the lock screen. Big artwork, album-coloured glass,
-/// and a turntable tonearm in the vinyl styles.
+/// Now-playing card drawn over the lock screen: artwork-tinted glass, big art,
+/// live scrubber and controls, with a soft entrance when the Mac locks.
 struct LockScreenPlayerView: View {
     @ObservedObject var player: PlayerModel
     @AppStorage(ArtworkStyle.storageKey, store: SharedStore.defaults) private var style: ArtworkStyle = .vinyl
+    @State private var appeared = false
 
-    static let size = CGSize(width: 560, height: 230)
+    static let size = CGSize(width: 640, height: 236)
+    private static let radius: CGFloat = 38
     private var np: NowPlaying { player.nowPlaying }
 
     var body: some View {
-        HStack(spacing: 22) {
+        HStack(spacing: 26) {
             artwork
+                .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(np.title).font(.system(size: 20, weight: .bold)).lineLimit(2)
-                        Text(np.artist).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
-                        Text(np.album).font(.system(size: 12)).foregroundStyle(.tertiary).lineLimit(1)
+                header
+                ZStack(alignment: .topLeading) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(np.title.isEmpty ? "Not playing" : np.title)
+                            .font(.system(size: 23, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                        Text(np.artist)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.72))
+                            .lineLimit(1)
                     }
-                    .animation(.easeInOut(duration: 0.3), value: np.trackID)
-                    Spacer(minLength: 8)
-                    EqualizerView(active: np.isPlaying).frame(width: 24, height: 22)
+                    .id(np.trackID)
+                    .transition(.trackChange)
                 }
-                Spacer(minLength: 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .animation(NotchMotion.content, value: np.trackID)
+                .padding(.top, 8)
+                Spacer(minLength: 12)
                 ProgressScrubber(player: player)
-                ControlsRow(player: player).frame(maxWidth: .infinity).padding(.top, 10)
+                controls.padding(.top, 12)
             }
+            .frame(maxHeight: .infinity)
         }
         .foregroundStyle(.white)
-        .padding(22)
+        .padding(.horizontal, 26)
+        .padding(.vertical, 24)
         .frame(width: Self.size.width, height: Self.size.height)
-        .background {
-            ZStack {
-                AmbientArtwork(image: player.artwork, palette: player.palette, blur: 60, dim: 0.35)
-                Rectangle().fill(.ultraThinMaterial).opacity(0.55)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-        }
-        .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 0.8))
-        .shadow(color: player.palette.accent.opacity(0.35), radius: 40, y: 10)
+        .background { glass }
         .environment(\.colorScheme, .dark)
         .environment(\.albumPalette, player.palette)
-        .animation(.easeInOut(duration: 0.45), value: player.palette)
-        .padding(30)    // room for the glow inside the window
+        .animation(.easeInOut(duration: 0.6), value: player.palette)
+        // Entrance: rise, sharpen and fade in once the lock screen appears.
+        .scaleEffect(appeared ? 1 : 0.94)
+        .offset(y: appeared ? 0 : 18)
+        .blur(radius: appeared ? 0 : 10)
+        .opacity(appeared ? 1 : 0)
+        .padding(40)    // room for the glow inside the window
+        .onAppear {
+            withAnimation(.spring(response: 0.7, dampingFraction: 0.82).delay(0.15)) { appeared = true }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "waveform")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(player.palette.accent)
+                .symbolEffect(.variableColor.iterative, isActive: np.isPlaying)
+            Text(np.isPlaying ? "NOW PLAYING" : "PAUSED")
+                .font(.system(size: 10.5, weight: .semibold))
+                .tracking(1.4)
+                .foregroundStyle(.white.opacity(0.6))
+                .contentTransition(.opacity)
+                .animation(.easeInOut(duration: 0.25), value: np.isPlaying)
+            Spacer()
+            if !np.album.isEmpty {
+                Text(np.album)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .lineLimit(1)
+                    .frame(maxWidth: 200, alignment: .trailing)
+            }
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 0) {
+            IconButton("shuffle", size: 14, active: np.shuffling, action: player.toggleShuffle)
+            Spacer()
+            IconButton("backward.fill", size: 19, action: player.previous)
+            Spacer()
+            Button(action: player.playPause) {
+                ZStack {
+                    Circle().fill(.white)
+                        .shadow(color: player.palette.accent.opacity(0.55), radius: 14)
+                    Image(systemName: np.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(.black)
+                        .offset(x: np.isPlaying ? 0 : 1.5)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .frame(width: 48, height: 48)
+            }
+            .buttonStyle(PressableStyle())
+            Spacer()
+            IconButton("forward.fill", size: 19, action: player.next)
+            Spacer()
+            IconButton("repeat", size: 14, active: np.repeating, action: player.toggleRepeat)
+        }
+        .padding(.horizontal, 6)
+    }
+
+    /// Layered glass: blurred artwork, a colour wash, frosted material, and a lit edge.
+    private var glass: some View {
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        return ZStack {
+            AmbientArtwork(image: player.artwork, palette: player.palette, blur: 70, dim: 0.25)
+            LinearGradient(colors: [player.palette.accent.opacity(0.28), .black.opacity(0.45)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Rectangle().fill(.ultraThinMaterial).opacity(0.5)
+        }
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(
+                LinearGradient(colors: [.white.opacity(0.38), .white.opacity(0.06), .white.opacity(0.18)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: 1)
+        )
+        .shadow(color: player.palette.accent.opacity(0.35), radius: 36, y: 12)
+        .shadow(color: .black.opacity(0.35), radius: 20, y: 14)
     }
 
     @ViewBuilder private var artwork: some View {
-        let side: CGFloat = 176
+        let side: CGFloat = 188
         switch style {
         case .cover:
-            ArtworkView(image: player.artwork, size: side, radius: 18, style: .cover, trackID: np.trackID)
+            ArtworkView(image: player.artwork, size: side, radius: 24, style: .cover, trackID: np.trackID)
                 .animation(.spring(response: 0.5, dampingFraction: 0.8), value: np.trackID)
         case .vinyl:
             ZStack(alignment: .topTrailing) {
@@ -61,7 +143,7 @@ struct LockScreenPlayerView: View {
             }
             .frame(width: side + side * 0.1, height: side, alignment: .leading)
         case .sleeve:
-            ArtworkView(image: player.artwork, size: side * 0.86, radius: 6, style: .sleeve,
+            ArtworkView(image: player.artwork, size: side * 0.88, radius: 6, style: .sleeve,
                         isPlaying: np.isPlaying, trackID: np.trackID)
         }
     }

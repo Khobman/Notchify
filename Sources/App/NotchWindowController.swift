@@ -7,6 +7,8 @@ final class NotchState: ObservableObject {
     @Published var expanded = false
     /// Size of the visible black shape right now, in points, top-centre anchored.
     var hitSize: CGSize = .zero
+    /// Lets the view ask the controller to open (click to expand), so timers stay in sync.
+    var requestExpand: (() -> Void)?
 }
 
 /// A borderless panel pinned over the MacBook notch. It is click-through everywhere
@@ -20,6 +22,8 @@ final class NotchWindowController {
     private let state = NotchState()
     private var monitors: [Any] = []
     private var collapseWork: DispatchWorkItem?
+    /// Polls the cursor while expanded, so a missed mouse event can never leave the notch stuck open.
+    private var watchdog: Timer?
 
     init(player: PlayerModel) {
         panel = NSPanel(
@@ -36,6 +40,7 @@ final class NotchWindowController {
         panel.isMovable = false
         panel.ignoresMouseEvents = true
         panel.contentView = NSHostingView(rootView: NotchView(player: player, state: state, notch: Self.notchSize()))
+        state.requestExpand = { [weak self] in self?.setExpanded(true) }
 
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -47,6 +52,12 @@ final class NotchWindowController {
         }
         if let g = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged], handler: handler) {
             monitors.append(g)
+        }
+        // A click anywhere outside the island closes it straight away.
+        if let c = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
+            Task { @MainActor in self?.clickedOutside() }
+        }) {
+            monitors.append(c)
         }
         if let l = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged], handler: { e in
             handler(e); return e
@@ -84,20 +95,52 @@ final class NotchWindowController {
 
         let wantsHover = UserDefaults.standard.object(forKey: "expandOnHover") as? Bool ?? true
         if inside {
+            // Clear the pending close too, otherwise the next exit never schedules a new one
+            // (this was the "notch stays open" bug).
             collapseWork?.cancel()
+            collapseWork = nil
             if wantsHover && !state.expanded { setExpanded(true) }
         } else if state.expanded && collapseWork == nil {
             let work = DispatchWorkItem { [weak self] in
-                self?.setExpanded(false)
-                self?.collapseWork = nil
+                guard let self else { return }
+                self.collapseWork = nil
+                self.setExpanded(false)
             }
             collapseWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+        }
+    }
+
+    private func clickedOutside() {
+        guard state.expanded else { return }
+        let p = NSEvent.mouseLocation
+        let f = panel.frame
+        let s = Self.expandedSize
+        let rect = CGRect(x: f.midX - s.width / 2, y: f.maxY - s.height, width: s.width, height: s.height)
+        if !rect.contains(p) {
+            collapseWork?.cancel()
+            collapseWork = nil
+            setExpanded(false)
         }
     }
 
     private func setExpanded(_ value: Bool) {
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { state.expanded = value }
+        guard state.expanded != value else { return }
+        withAnimation(value ? NotchMotion.open : NotchMotion.close) { state.expanded = value }
+        if value {
+            watchdog?.invalidate()
+            let t = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.mouseMoved() }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            watchdog = t
+        } else {
+            watchdog?.invalidate()
+            watchdog = nil
+            panel.ignoresMouseEvents = true
+            // Re-check: the cursor may still be over the collapsed notch.
+            DispatchQueue.main.async { [weak self] in self?.mouseMoved() }
+        }
     }
 
     /// Size of the physical notch, derived from the auxiliary top areas (macOS 12+).
@@ -110,6 +153,13 @@ final class NotchWindowController {
         return CGSize(width: screen.frame.width - left.width - right.width,
                       height: screen.safeAreaInsets.top)
     }
+}
+
+/// Shared motion curves so every part of the island moves the same way.
+enum NotchMotion {
+    static let open = Animation.spring(response: 0.42, dampingFraction: 0.78, blendDuration: 0.1)
+    static let close = Animation.spring(response: 0.34, dampingFraction: 0.92)
+    static let content = Animation.spring(response: 0.36, dampingFraction: 0.86)
 }
 
 extension NSScreen {

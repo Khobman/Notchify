@@ -35,11 +35,20 @@ struct NotchView: View {
                     }
                     .shadow(color: .black.opacity(expanded ? 0.4 : 0), radius: 12, y: 6)
 
-                if expanded { expandedContent.transition(.opacity) }
-                else if np.state != .stopped { compactContent.transition(.opacity) }
+                if expanded {
+                    expandedContent.transition(.asymmetric(
+                        // Content settles in just after the shape opens, and leaves first on close.
+                        insertion: .modifier(active: SoftReveal(progress: 0), identity: SoftReveal(progress: 1))
+                            .animation(NotchMotion.content.delay(0.08)),
+                        removal: .opacity.animation(.easeOut(duration: 0.12))))
+                } else if np.state != .stopped {
+                    compactContent.transition(.asymmetric(
+                        insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.12)),
+                        removal: .opacity.animation(.easeOut(duration: 0.08))))
+                }
             }
             .onTapGesture {
-                if !expanded { withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { state.expanded = true } }
+                if !expanded { state.requestExpand?() }
             }
             Spacer(minLength: 0)
         }
@@ -49,9 +58,9 @@ struct NotchView: View {
         .onChange(of: collapsedWidth) { _, w in state.hitSize = CGSize(width: w, height: notch.height) }
         .onChange(of: np.trackID) { _, id in
             guard !id.isEmpty, !expanded else { return }
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) { peeking = true }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { peeking = false }
+            withAnimation(NotchMotion.open) { peeking = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+                withAnimation(NotchMotion.close) { peeking = false }
             }
         }
     }
@@ -90,13 +99,17 @@ struct NotchView: View {
                             .frame(width: 120, height: 120).blur(radius: 30)
                     )
                     .animation(.spring(response: 0.5, dampingFraction: 0.8), value: np.trackID)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(np.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                        .contentTransition(.opacity)
-                    Text(np.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    Text(np.album).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                // ZStack so the outgoing and incoming titles overlap instead of sitting side by side.
+                ZStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(np.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                        Text(np.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        Text(np.album).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                    }
+                    .id(np.trackID)
+                    .transition(.trackChange)
                 }
-                .animation(.easeInOut(duration: 0.25), value: np.trackID)
+                .animation(NotchMotion.content, value: np.trackID)
                 Spacer(minLength: 0)
                 EqualizerView(active: np.isPlaying).frame(width: 24, height: 22)
             }
@@ -129,9 +142,10 @@ struct ProgressScrubber: View {
     @ObservedObject var player: PlayerModel
     @Environment(\.albumPalette) private var palette
     @State private var dragFraction: Double?
+    @State private var hovering = false
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.nowPlaying.isPlaying || dragFraction != nil)) { ctx in
             let np = player.nowPlaying
             let live = np.duration > 0 ? np.livePosition(at: ctx.date) / np.duration : 0
             let fraction = dragFraction ?? live
@@ -147,7 +161,8 @@ struct ProgressScrubber: View {
                             .frame(width: geo.size.width * fraction)
                             .shadow(color: palette.accent.opacity(0.6), radius: 4)
                     }
-                    .frame(height: dragFraction == nil ? 4 : 7)
+                    .frame(height: dragFraction == nil ? (hovering ? 6 : 4) : 8)
+                    .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovering = h } }
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0)
@@ -175,6 +190,7 @@ struct ProgressScrubber: View {
 struct IconButton: View {
     @Environment(\.albumPalette) private var palette
     let name: String; let size: CGFloat; let active: Bool; let action: () -> Void
+    @State private var hovering = false
     init(_ name: String, size: CGFloat = 15, active: Bool = false, action: @escaping () -> Void) {
         self.name = name; self.size = size; self.active = active; self.action = action
     }
@@ -183,8 +199,13 @@ struct IconButton: View {
             Image(systemName: name).font(.system(size: size, weight: .semibold))
                 .foregroundStyle(active ? AnyShapeStyle(palette.accent) : AnyShapeStyle(.primary))
                 .contentTransition(.symbolEffect(.replace))
+                .frame(width: size + 14, height: size + 14)
+                .contentShape(Rectangle())
+                .scaleEffect(hovering ? 1.12 : 1)
+                .animation(.spring(response: 0.25, dampingFraction: 0.7), value: active)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle())
+        .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) { hovering = h } }
     }
 }
 
@@ -192,16 +213,23 @@ struct EqualizerView: View {
     let active: Bool
     @Environment(\.albumPalette) private var palette
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.12, paused: !active)) { ctx in
-            HStack(alignment: .bottom, spacing: 2) {
-                ForEach(0..<4) { i in
-                    let t = ctx.date.timeIntervalSinceReferenceDate * (2 + Double(i))
-                    Capsule().fill(palette.accent)
-                        .frame(height: active ? CGFloat(4 + 14 * abs(sin(t))) : 3)
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !active)) { ctx in
+            GeometryReader { geo in
+                HStack(alignment: .bottom, spacing: 2) {
+                    ForEach(0..<4) { i in
+                        let t = ctx.date.timeIntervalSinceReferenceDate
+                        let d = Double(i)
+                        // Two out-of-phase waves per bar read as music rather than a metronome.
+                        let wave = 0.5 + 0.3 * sin(t * (5.1 + d * 1.7) + d * 1.3)
+                                       + 0.2 * sin(t * (8.3 - d * 0.9) + d * 2.1)
+                        Capsule().fill(palette.accent)
+                            .frame(height: active ? max(3, geo.size.height * min(1, max(0.15, wave))) : 3)
+                    }
                 }
+                .frame(maxHeight: .infinity, alignment: .bottom)
             }
-            .animation(.easeOut(duration: 0.12), value: ctx.date)
         }
+        .animation(.easeInOut(duration: 0.35), value: active)
     }
 }
 
@@ -214,5 +242,47 @@ struct NotchShape: Shape {
     func path(in r: CGRect) -> Path {
         UnevenRoundedRectangle(bottomLeadingRadius: cornerRadius, bottomTrailingRadius: cornerRadius,
                                style: .continuous).path(in: r)
+    }
+}
+
+
+/// Buttons dip slightly when pressed.
+struct PressableStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.86 : 1)
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .animation(.spring(response: 0.2, dampingFraction: 0.6), value: configuration.isPressed)
+    }
+}
+
+/// Fade + slight scale + blur, used for content appearing inside the island.
+struct SoftReveal: ViewModifier {
+    var progress: Double
+    func body(content: Content) -> some View {
+        content
+            .opacity(progress)
+            .scaleEffect(0.94 + 0.06 * progress, anchor: .top)
+            .blur(radius: (1 - progress) * 6)
+    }
+}
+
+extension AnyTransition {
+    /// New track text rises in while the old one drifts up and away.
+    static var trackChange: AnyTransition {
+        .asymmetric(
+            insertion: .modifier(active: TrackSlide(offset: 10, progress: 0), identity: TrackSlide(offset: 10, progress: 1)),
+            removal: .modifier(active: TrackSlide(offset: -10, progress: 0), identity: TrackSlide(offset: -10, progress: 1)))
+    }
+}
+
+struct TrackSlide: ViewModifier {
+    var offset: CGFloat
+    var progress: Double
+    func body(content: Content) -> some View {
+        content
+            .opacity(progress)
+            .offset(y: offset * (1 - progress))
+            .blur(radius: (1 - progress) * 3)
     }
 }
