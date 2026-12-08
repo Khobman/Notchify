@@ -9,6 +9,14 @@ final class NotchState: ObservableObject {
     var hitSize: CGSize = .zero
     /// Lets the view ask the controller to open (click to expand), so timers stay in sync.
     var requestExpand: (() -> Void)?
+    /// Brief feedback for trackpad gestures, shown in the notch's right wing.
+    @Published var hud: GestureHUD?
+}
+
+enum GestureHUD: Equatable {
+    case volume(Int)
+    case next
+    case previous
 }
 
 /// A borderless panel pinned over the MacBook notch. It is click-through everywhere
@@ -24,8 +32,16 @@ final class NotchWindowController {
     private var collapseWork: DispatchWorkItem?
     /// Polls the cursor while expanded, so a missed mouse event can never leave the notch stuck open.
     private var watchdog: Timer?
+    private let player: PlayerModel
+
+    // Gesture tracking for one trackpad swipe.
+    private var swipe = CGSize.zero
+    private var swipeFired = false
+    private var volumeStart = 0
+    private var hudWork: DispatchWorkItem?
 
     init(player: PlayerModel) {
+        self.player = player
         panel = NSPanel(
             contentRect: .zero,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -64,6 +80,76 @@ final class NotchWindowController {
         }) {
             monitors.append(l)
         }
+        // Scroll events only reach us while the cursor is over the island (it's click-through elsewhere).
+        if let s = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel], handler: { [weak self] e in
+            MainActor.assumeIsolated { self?.handleScroll(e) }
+            return e
+        }) {
+            monitors.append(s)
+        }
+    }
+
+    // MARK: Gestures
+
+    /// Two-finger swipe left/right skips tracks; up/down changes Spotify's volume.
+    /// A mouse wheel changes volume in steps.
+    private func handleScroll(_ e: NSEvent) {
+        guard UserDefaults.standard.object(forKey: "notchGestures") as? Bool ?? true else { return }
+        // Ignore momentum after the fingers lift, so one flick = one skip.
+        guard e.momentumPhase.isEmpty else { return }
+
+        guard e.hasPreciseScrollingDeltas else {
+            // Classic mouse wheel: 5% per notch.
+            let step = e.scrollingDeltaY > 0 ? 5 : (e.scrollingDeltaY < 0 ? -5 : 0)
+            guard step != 0 else { return }
+            let v = max(0, min(100, player.nowPlaying.volume + step))
+            player.setVolume(v)
+            flash(.volume(v))
+            return
+        }
+
+        if e.phase == .began || e.phase == .mayBegin {
+            swipe = .zero
+            swipeFired = false
+            volumeStart = player.nowPlaying.volume
+        }
+        // Normalise to the direction the fingers actually moved, whatever the scroll setting.
+        let natural = e.isDirectionInvertedFromDevice
+        let fingerRight = natural ? e.scrollingDeltaX : -e.scrollingDeltaX
+        let fingerUp = natural ? -e.scrollingDeltaY : e.scrollingDeltaY
+        swipe.width += fingerRight
+        swipe.height += fingerUp
+
+        let horizontal = abs(swipe.width) > abs(swipe.height) * 1.4
+        if horizontal {
+            if !swipeFired && abs(swipe.width) > 70 {
+                swipeFired = true
+                if swipe.width < 0 { player.next(); flash(.next) } else { player.previous(); flash(.previous) }
+                NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            }
+        } else if abs(swipe.height) > 6 && !swipeFired {
+            // About 2.5 points of finger travel per 1% of volume.
+            let v = max(0, min(100, volumeStart + Int(swipe.height / 2.5)))
+            if v != player.nowPlaying.volume {
+                player.setVolume(v)
+                if v == 0 || v == 100 {
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                }
+            }
+            flash(.volume(v))
+        }
+    }
+
+    private func flash(_ hud: GestureHUD) {
+        if state.hud != hud {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { state.hud = hud }
+        }
+        hudWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            withAnimation(.easeOut(duration: 0.25)) { self?.state.hud = nil }
+        }
+        hudWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: work)
     }
 
     func show() {

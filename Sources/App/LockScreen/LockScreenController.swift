@@ -36,30 +36,37 @@ final class LockScreenController {
 
     private func show() {
         guard let screen = NSScreen.builtIn ?? NSScreen.main else { return }
-        // View size plus the padding reserved for its glow.
-        let size = CGSize(width: LockScreenPlayerView.size.width + LockScreenPlayerView.glowRoom * 2,
-                          height: LockScreenPlayerView.size.height + LockScreenPlayerView.glowRoom * 2)
-        // Lower third of the screen, clear of the clock and the password field.
-        let frame = CGRect(x: screen.frame.midX - size.width / 2,
-                           y: screen.frame.minY + screen.frame.height * 0.20,
-                           width: size.width, height: size.height)
-
-        let panel = window ?? makePanel()
-        panel.setFrame(frame, display: true)
+        let layout = Self.layout(on: screen)
+        let panel = window ?? makePanel(lyricsHeight: layout.lyricsHeight)
+        panel.setFrame(layout.frame, display: true)
         panel.orderFrontRegardless()
         SkyLightSpace.shared.adopt(panel)
         window = panel
     }
 
+    /// Places the pill just under the lock screen clock, and sizes the lyrics drawer so it
+    /// stops above the user picture and password field.
+    private static func layout(on screen: NSScreen) -> (frame: CGRect, lyricsHeight: CGFloat) {
+        let card = LockScreenPlayerView.size
+        let glow = LockScreenPlayerView.glowRoom
+        let s = screen.frame
+        let cardTop = s.maxY - s.height * 0.31
+        let lowestAllowed = s.minY + s.height * 0.22       // keep clear of the login controls
+        let room = cardTop - card.height - lowestAllowed
+        let lyricsHeight = max(150, min(300, room))
+        let height = card.height + lyricsHeight + glow * 2
+        let frame = CGRect(x: s.midX - card.width / 2 - glow, y: cardTop + glow - height,
+                           width: card.width + glow * 2, height: height)
+        return (frame, lyricsHeight)
+    }
+
     /// Shows the card on the normal desktop (no private API), for checking the design.
     func preview() {
         guard let screen = NSScreen.main else { return }
-        let size = CGSize(width: LockScreenPlayerView.size.width + LockScreenPlayerView.glowRoom * 2,
-                          height: LockScreenPlayerView.size.height + LockScreenPlayerView.glowRoom * 2)
-        let panel = makePanel()
+        let layout = Self.layout(on: screen)
+        let panel = makePanel(lyricsHeight: layout.lyricsHeight)
         panel.level = .floating
-        panel.setFrame(CGRect(x: screen.frame.midX - size.width / 2, y: screen.frame.midY - size.height / 2,
-                              width: size.width, height: size.height), display: true)
+        panel.setFrame(layout.frame, display: true)
         panel.orderFrontRegardless()
         window = panel
     }
@@ -70,7 +77,7 @@ final class LockScreenController {
         window = nil
     }
 
-    private func makePanel() -> NSPanel {
+    private func makePanel(lyricsHeight: CGFloat) -> NSPanel {
         let panel = NSPanel(contentRect: .zero,
                             styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
@@ -80,7 +87,7 @@ final class LockScreenController {
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
-        let host = NSHostingView(rootView: LockScreenPlayerView(player: player))
+        let host = NSHostingView(rootView: LockScreenPlayerView(player: player, lyricsHeight: lyricsHeight))
         // Fully transparent backing so only the rounded card is drawn, never a square behind it.
         host.wantsLayer = true
         host.layer?.backgroundColor = .clear

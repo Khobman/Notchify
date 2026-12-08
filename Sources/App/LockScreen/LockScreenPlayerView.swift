@@ -4,18 +4,84 @@ import SwiftUI
 /// live scrubber and controls, with a soft entrance when the Mac locks.
 struct LockScreenPlayerView: View {
     @ObservedObject var player: PlayerModel
+    /// How far the lyrics drawer can open below the pill (the controller fits it above the password field).
+    var lyricsHeight: CGFloat = 250
     @AppStorage(ArtworkStyle.storageKey, store: SharedStore.defaults) private var style: ArtworkStyle = .vinyl
+    /// Remembered between locks, so lyrics stay open if you left them open.
+    @AppStorage("lockScreenLyricsOpen") private var showLyrics = false
+    @AppStorage("lyricsEnabled") private var lyricsEnabled = true
     @State private var appeared = false
 
-    static let size = CGSize(width: 680, height: 236)
+    /// Wider than before so the round ends don't squeeze the text and controls.
+    static let size = CGSize(width: 800, height: 224)
     /// Transparent margin around the card for its shadows.
     static let glowRoom: CGFloat = 80
-    /// Fully rounded ends (a pill), matching the height.
-    private static let radius: CGFloat = size.height / 2
+    /// Fully rounded ends (a pill) when closed; a softer rounded card when the lyrics are open.
+    private var radius: CGFloat { lyricsOpen ? 56 : Self.size.height / 2 }
+    private var lyricsOpen: Bool { showLyrics && lyricsEnabled }
     private var np: NowPlaying { player.nowPlaying }
 
     var body: some View {
-        HStack(spacing: 26) {
+        VStack(spacing: 0) {
+            pill
+            if lyricsOpen {
+                LyricsView(player: player, fontSize: 24)
+                    .padding(.horizontal, 64)
+                    .padding(.bottom, 26)
+                    .frame(width: Self.size.width, height: lyricsHeight)
+                    // The drawer slides down out of the pill.
+                    .transition(.asymmetric(
+                        insertion: .move(edge: .top).combined(with: .opacity),
+                        removal: .move(edge: .top).combined(with: .opacity)))
+            }
+        }
+        .frame(width: Self.size.width)
+        .background { glass }
+        .overlay(alignment: .bottom) { drawerHandle }
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .environment(\.colorScheme, .dark)
+        .environment(\.albumPalette, player.palette)
+        .animation(.easeInOut(duration: 0.6), value: player.palette)
+        .animation(.spring(response: 0.55, dampingFraction: 0.86), value: lyricsOpen)
+        // Entrance: rise, sharpen and fade in once the lock screen appears.
+        .scaleEffect(appeared ? 1 : 0.94, anchor: .top)
+        .offset(y: appeared ? 0 : 18)
+        .blur(radius: appeared ? 0 : 10)
+        .opacity(appeared ? 1 : 0)
+        .shadow(color: player.palette.accent.opacity(0.3), radius: 26, y: 10)
+        .shadow(color: .black.opacity(0.3), radius: 16, y: 10)
+        .padding(Self.glowRoom)    // room for the glow so it never hits the window's square edge
+        .frame(maxHeight: .infinity, alignment: .top)
+        .onAppear {
+            withAnimation(.spring(response: 0.7, dampingFraction: 0.82).delay(0.15)) { appeared = true }
+        }
+    }
+
+    /// Small grabber on the bottom edge: click to pull the lyrics drawer open or push it closed.
+    @ViewBuilder private var drawerHandle: some View {
+        if lyricsEnabled {
+            Button { showLyrics.toggle() } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: lyricsOpen ? "chevron.compact.up" : "quote.bubble.fill")
+                        .font(.system(size: lyricsOpen ? 16 : 10, weight: .bold))
+                    if !lyricsOpen {
+                        Text("Lyrics").font(.system(size: 10.5, weight: .semibold))
+                    }
+                }
+                .foregroundStyle(.white.opacity(0.75))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(.white.opacity(lyricsOpen ? 0 : 0.12)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(PressableStyle())
+            .padding(.bottom, lyricsOpen ? 6 : 9)
+        }
+    }
+
+    private var pill: some View {
+        HStack(spacing: 30) {
             artwork
                 .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
             VStack(alignment: .leading, spacing: 0) {
@@ -23,7 +89,7 @@ struct LockScreenPlayerView: View {
                 ZStack(alignment: .topLeading) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(np.title.isEmpty ? "Not playing" : np.title)
-                            .font(.system(size: 23, weight: .bold, design: .rounded))
+                            .font(.system(size: 22, weight: .bold, design: .rounded))
                             .lineLimit(1)
                         Text(np.artist)
                             .font(.system(size: 15, weight: .medium))
@@ -36,32 +102,19 @@ struct LockScreenPlayerView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .animation(NotchMotion.content, value: np.trackID)
                 .padding(.top, 8)
-                Spacer(minLength: 12)
+                Spacer(minLength: 10)
                 ProgressScrubber(player: player)
-                controls.padding(.top, 12)
+                controls.padding(.top, 10)
             }
             .frame(maxHeight: .infinity)
         }
         .foregroundStyle(.white)
         // Extra side padding keeps the art and controls clear of the round ends.
-        .padding(.leading, 46)
-        .padding(.trailing, 58)
-        .padding(.vertical, 24)
+        .padding(.leading, 44)
+        .padding(.trailing, 66)
+        .padding(.top, 22)
+        .padding(.bottom, 30)     // room for the lyrics handle
         .frame(width: Self.size.width, height: Self.size.height)
-        .background { glass }
-        .contentShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
-        .environment(\.colorScheme, .dark)
-        .environment(\.albumPalette, player.palette)
-        .animation(.easeInOut(duration: 0.6), value: player.palette)
-        // Entrance: rise, sharpen and fade in once the lock screen appears.
-        .scaleEffect(appeared ? 1 : 0.94)
-        .offset(y: appeared ? 0 : 18)
-        .blur(radius: appeared ? 0 : 10)
-        .opacity(appeared ? 1 : 0)
-        .padding(Self.glowRoom)    // room for the glow so it never hits the window's square edge
-        .onAppear {
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.82).delay(0.15)) { appeared = true }
-        }
     }
 
     private var header: some View {
@@ -102,13 +155,16 @@ struct LockScreenPlayerView: View {
         .padding(.horizontal, 6)
     }
 
-    /// Layered glass: blurred artwork, a colour wash, frosted material, and a lit edge.
+    /// Layered glass: blurred artwork, a colour wash, and a lit edge.
     private var glass: some View {
-        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return ZStack {
             AmbientArtwork(image: player.artwork, palette: player.palette, blur: 70, dim: 0.25)
             LinearGradient(colors: [player.palette.accent.opacity(0.28), .black.opacity(0.45)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
+            // Darker under the lyrics so the text stays readable on bright covers.
+            LinearGradient(colors: [.clear, .black.opacity(lyricsOpen ? 0.35 : 0)],
+                           startPoint: .top, endPoint: .bottom)
             Color.black.opacity(0.18)
         }
         .clipShape(shape)
@@ -119,12 +175,10 @@ struct LockScreenPlayerView: View {
                                startPoint: .topLeading, endPoint: .bottomTrailing),
                 lineWidth: 1)
         )
-        .shadow(color: player.palette.accent.opacity(0.3), radius: 26, y: 10)
-        .shadow(color: .black.opacity(0.3), radius: 16, y: 10)
     }
 
     @ViewBuilder private var artwork: some View {
-        let side: CGFloat = 188
+        let side: CGFloat = 168
         switch style {
         case .cover:
             // Rounder corners so the square cover sits naturally inside the pill's curve.

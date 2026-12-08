@@ -10,6 +10,9 @@ final class PlayerModel: ObservableObject {
     @Published private(set) var artwork: NSImage?
     /// Colours sampled from the current cover, animated between tracks.
     @Published private(set) var palette: AlbumPalette = SharedStore.loadPalette()
+    /// Lyrics for the current track, fetched once per track.
+    @Published private(set) var lyrics: Lyrics = .idle
+    private var lyricsTask: Task<Void, Never>?
 
     private var lastArtworkURL: URL?
     private var timer: Timer?
@@ -57,10 +60,24 @@ final class PlayerModel: ObservableObject {
         guard comparable != nowPlaying else { return }
 
         let reloadWidget = np.trackID != nowPlaying.trackID || np.state != nowPlaying.state
+        let trackChanged = np.trackID != nowPlaying.trackID
         nowPlaying = np
         SharedStore.save(np)
+        if trackChanged { loadLyrics(for: np) }
         loadArtwork(np.artworkURL, reloadWidget: reloadWidget)
         if reloadWidget { WidgetCenter.shared.reloadAllTimelines() }
+    }
+
+    private func loadLyrics(for track: NowPlaying) {
+        lyricsTask?.cancel()
+        let enabled = UserDefaults.standard.object(forKey: "lyricsEnabled") as? Bool ?? true
+        guard enabled, !track.title.isEmpty, track.duration > 0 else { lyrics = .idle; return }
+        lyrics = .loading
+        lyricsTask = Task { [weak self] in
+            let result = await LyricsService.shared.lyrics(for: track)
+            guard !Task.isCancelled, let self, self.nowPlaying.trackID == track.trackID else { return }
+            withAnimation(.easeInOut(duration: 0.3)) { self.lyrics = result }
+        }
     }
 
     // MARK: Controls (optimistic: the UI updates instantly, then confirms with Spotify)
@@ -91,7 +108,10 @@ final class PlayerModel: ObservableObject {
     func previous() { SpotifyScript.send(.previous); refreshSoon() }
 
     func seek(to fraction: Double) {
-        let seconds = fraction * nowPlaying.duration
+        seek(toSeconds: fraction * nowPlaying.duration)
+    }
+
+    func seek(toSeconds seconds: TimeInterval) {
         nowPlaying.position = seconds
         nowPlaying.updatedAt = .now
         SpotifyScript.seek(to: seconds)

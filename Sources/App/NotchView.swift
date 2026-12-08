@@ -67,7 +67,7 @@ struct NotchView: View {
 
     private var collapsedWidth: CGFloat {
         if np.state == .stopped { return hasNotch ? notch.width : 0 }
-        return notch.width + (peeking ? 240 : 90)
+        return notch.width + (peeking ? 240 : 90) + (state.hud != nil ? 50 : 0)
     }
 
     // Album art on the left wing, equaliser on the right wing.
@@ -82,7 +82,11 @@ struct NotchView: View {
                     .lineLimit(1).transition(.opacity)
             }
             Spacer()
-            EqualizerView(active: np.isPlaying).frame(width: 18, height: notch.height - 14)
+            if let hud = state.hud {
+                GestureHUDView(hud: hud).transition(.opacity.combined(with: .scale(scale: 0.8)))
+            } else {
+                EqualizerView(active: np.isPlaying).frame(width: 18, height: notch.height - 14)
+            }
         }
         .padding(.horizontal, 12)
         .frame(width: collapsedWidth, height: notch.height)
@@ -121,6 +125,47 @@ struct NotchView: View {
         .padding(.top, notch.height + 4)
         .padding(.bottom, 12)
         .frame(width: NotchWindowController.expandedSize.width)
+        // Gesture feedback sits in the empty band beside the notch.
+        .overlay(alignment: .topTrailing) {
+            if let hud = state.hud {
+                GestureHUDView(hud: hud)
+                    .frame(height: notch.height)
+                    .padding(.trailing, 26)
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            }
+        }
+    }
+}
+
+/// Small indicator for swipe-to-skip and scroll-for-volume.
+struct GestureHUDView: View {
+    let hud: GestureHUD
+    @Environment(\.albumPalette) private var palette
+
+    var body: some View {
+        HStack(spacing: 6) {
+            switch hud {
+            case .volume(let v):
+                Image(systemName: v == 0 ? "speaker.slash.fill" : v < 34 ? "speaker.wave.1.fill"
+                                : v < 67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 16)
+                    .contentTransition(.symbolEffect(.replace))
+                Capsule().fill(.white.opacity(0.2))
+                    .frame(width: 44, height: 4)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(palette.accent).frame(width: 44 * CGFloat(v) / 100, height: 4)
+                    }
+                    .animation(.easeOut(duration: 0.08), value: v)
+            case .next:
+                Image(systemName: "forward.fill").font(.system(size: 11, weight: .bold))
+                    .symbolEffect(.bounce, value: hud)
+            case .previous:
+                Image(systemName: "backward.fill").font(.system(size: 11, weight: .bold))
+                    .symbolEffect(.bounce, value: hud)
+            }
+        }
+        .foregroundStyle(.white)
     }
 }
 
