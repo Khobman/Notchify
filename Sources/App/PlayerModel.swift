@@ -72,11 +72,19 @@ final class PlayerModel: ObservableObject {
         lyricsTask?.cancel()
         let enabled = UserDefaults.standard.object(forKey: "lyricsEnabled") as? Bool ?? true
         guard enabled, !track.title.isEmpty, track.duration > 0 else { lyrics = .idle; return }
+        if track.isAdvert { lyrics = .advert; return }
         lyrics = .loading
         lyricsTask = Task { [weak self] in
-            let result = await LyricsService.shared.lyrics(for: track)
-            guard !Task.isCancelled, let self, self.nowPlaying.trackID == track.trackID else { return }
-            withAnimation(.easeInOut(duration: 0.3)) { self.lyrics = result }
+            // Up to three tries if the network is down, backing off 5 s then 20 s.
+            for (attempt, delay) in [0.0, 5, 20].enumerated() {
+                if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+                let result = await LyricsService.shared.lyrics(for: track)
+                guard !Task.isCancelled, let self, self.nowPlaying.trackID == track.trackID else { return }
+                if result != .unavailable || attempt == 2 {
+                    withAnimation(.easeInOut(duration: 0.3)) { self.lyrics = result }
+                    return
+                }
+            }
         }
     }
 

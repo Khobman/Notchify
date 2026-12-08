@@ -20,6 +20,9 @@ struct NowPlaying: Codable, Equatable {
 
     var isPlaying: Bool { state == .playing }
 
+    /// Spotify Free plays ads as tracks with IDs like "spotify:ad:…".
+    var isAdvert: Bool { trackID.hasPrefix("spotify:ad:") }
+
     /// Position extrapolated from the last snapshot, so progress bars stay smooth.
     func livePosition(at date: Date = .now) -> TimeInterval {
         guard isPlaying else { return position }

@@ -39,6 +39,10 @@ struct LyricsView: View {
                 message(icon: "music.note", "Instrumental")
             case .notFound:
                 message(icon: "text.badge.xmark", "No lyrics found for this song")
+            case .unavailable:
+                message(icon: "wifi.slash", "Lyrics need an internet connection")
+            case .advert:
+                message(icon: "megaphone", "Lyrics will be back after the ad")
             case .idle:
                 message(icon: "quote.bubble", "Lyrics will show here")
             }
@@ -151,5 +155,44 @@ private struct LyricRow: View {
         case .upcoming: return 0.42
         case .past: return 0.22
         }
+    }
+}
+
+/// One line of lyrics for tight spaces (the expanded notch). Shows the line being sung,
+/// crossfading as it changes, and falls back to `fallback` (the album name) otherwise.
+struct CurrentLyricLine: View {
+    @ObservedObject var player: PlayerModel
+    let fallback: String
+    @AppStorage("notchLyricLine") private var enabled = true
+    @Environment(\.albumPalette) private var palette
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
+            let line = currentText(at: ctx.date)
+            HStack(spacing: 5) {
+                if line != nil {
+                    Image(systemName: "quote.opening")
+                        .font(.system(size: 8, weight: .black))
+                        .foregroundStyle(palette.accent)
+                }
+                Text(line ?? fallback)
+                    .font(line == nil ? .caption : .system(size: 11.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(line == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.white.opacity(0.9)))
+                    .lineLimit(1)
+                    .id(line ?? fallback)
+                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
+                                            removal: .move(edge: .top).combined(with: .opacity)))
+            }
+            .animation(.spring(response: 0.4, dampingFraction: 0.9), value: line)
+        }
+        .clipped()
+    }
+
+    private func currentText(at date: Date) -> String? {
+        guard enabled, player.nowPlaying.isPlaying,
+              case .synced(let lines) = player.lyrics,
+              let i = player.lyrics.currentIndex(at: player.nowPlaying.livePosition(at: date)),
+              !lines[i].text.isEmpty else { return nil }
+        return lines[i].text
     }
 }

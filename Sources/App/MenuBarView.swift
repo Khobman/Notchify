@@ -79,6 +79,7 @@ struct SettingsView: View {
     @AppStorage("lockScreenPlayerOnlyWhenPlaying") private var lockOnlyWhenPlaying = true
     @AppStorage("notchGestures") private var notchGestures = true
     @AppStorage("lyricsEnabled") private var lyricsEnabled = true
+    @AppStorage("notchLyricLine") private var notchLyricLine = true
     @AppStorage(ArtworkStyle.storageKey, store: SharedStore.defaults) private var style: ArtworkStyle = .vinyl
 
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -103,6 +104,8 @@ struct SettingsView: View {
             Section("Notch") {
                 Toggle("Expand notch on hover", isOn: $expandOnHover)
                 Toggle("Trackpad gestures", isOn: $notchGestures)
+                Toggle("Show the current lyric line", isOn: $notchLyricLine)
+                    .disabled(!lyricsEnabled)
                 Text("Swipe left or right on the notch to skip. Swipe up or down, or use a mouse wheel, to change volume.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -110,7 +113,7 @@ struct SettingsView: View {
                 Toggle("Show player on the lock screen", isOn: $lockScreenPlayer)
                 Toggle("Only when Spotify has a track loaded", isOn: $lockOnlyWhenPlaying)
                     .disabled(!lockScreenPlayer)
-                Toggle("Lyrics drawer", isOn: $lyricsEnabled)
+                Toggle("Lyrics", isOn: $lyricsEnabled)
                     .disabled(!lockScreenPlayer)
                 Text("Synced lyrics from LRCLIB, a free lyrics database. Song title and artist are sent to lrclib.net.")
                     .font(.caption).foregroundStyle(.secondary)

@@ -13,6 +13,10 @@ enum Lyrics: Equatable {
     case plain([String])
     case instrumental
     case notFound
+    /// Couldn't reach the lyrics service (offline, timeout). Retried automatically.
+    case unavailable
+    /// Spotify is playing an ad.
+    case advert
 
     /// Index of the line being sung at `position`, or nil before the first line.
     func currentIndex(at position: TimeInterval) -> Int? {
@@ -53,14 +57,28 @@ actor LyricsService {
         let syncedLyrics: String?
     }
 
+    /// `.notFound` is only cached when LRCLIB actually answered; offline or timed-out
+    /// lookups return `.unavailable` and are retried next time.
     func lyrics(for track: NowPlaying) async -> Lyrics {
         let key = track.trackID.isEmpty ? "\(track.artist)|\(track.title)" : track.trackID
         if let cached = cache[key] { return cached }
 
+        reachedServer = false
         var result = await exactMatch(track) ?? .notFound
         if result == .notFound { result = await searchMatch(track) ?? .notFound }
+        if result == .notFound && !reachedServer { return .unavailable }
         cache[key] = result
         return result
+    }
+
+    /// Set when any request got an HTTP answer (even a 404).
+    private var reachedServer = false
+
+    private func get(_ url: URL) async -> (Data, Int)? {
+        guard let (data, response) = try? await session.data(from: url),
+              let http = response as? HTTPURLResponse else { return nil }
+        reachedServer = true
+        return (data, http.statusCode)
     }
 
     /// GET /api/get: best match by title, artist, album and duration (±2 s).
@@ -72,9 +90,7 @@ actor LyricsService {
             .init(name: "album_name", value: track.album),
             .init(name: "duration", value: String(Int(track.duration.rounded()))),
         ]
-        guard let url = c.url,
-              let (data, response) = try? await session.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200,
+        guard let url = c.url, let (data, status) = await get(url), status == 200,
               let record = try? JSONDecoder().decode(Record.self, from: data) else { return nil }
         return Self.lyrics(from: record)
     }
@@ -86,9 +102,7 @@ actor LyricsService {
             .init(name: "track_name", value: Self.cleanTitle(track.title)),
             .init(name: "artist_name", value: Self.primaryArtist(track.artist)),
         ]
-        guard let url = c.url,
-              let (data, response) = try? await session.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200,
+        guard let url = c.url, let (data, status) = await get(url), status == 200,
               let records = try? JSONDecoder().decode([Record].self, from: data) else { return nil }
         let close = records.filter { abs(($0.duration ?? 0) - track.duration) <= 4 }
         let best = close.first { $0.syncedLyrics != nil } ?? close.first ?? records.first { $0.syncedLyrics != nil }

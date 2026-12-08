@@ -108,7 +108,7 @@ struct NotchView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(np.title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
                         Text(np.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                        Text(np.album).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                        CurrentLyricLine(player: player, fallback: np.album)
                     }
                     .id(np.trackID)
                     .transition(.trackChange)
@@ -265,7 +265,25 @@ struct IconButton: View {
 struct EqualizerView: View {
     let active: Bool
     @Environment(\.albumPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
+        if reduceMotion {
+            // Still bars: shows playing vs paused without constant movement.
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach([0.5, 0.9, 0.65, 0.8], id: \.self) { h in
+                    GeometryReader { g in
+                        Capsule().fill(palette.accent)
+                            .frame(height: active ? g.size.height * h : 3)
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                    }
+                }
+            }
+        } else {
+            animatedBars
+        }
+    }
+
+    private var animatedBars: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !active)) { ctx in
             GeometryReader { geo in
                 HStack(alignment: .bottom, spacing: 2) {

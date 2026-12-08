@@ -198,9 +198,10 @@ struct VinylDisc: View {
     let isPlaying: Bool
     var animated = true
     @State private var turntable = TurntableState()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if animated {
+        if animated && !reduceMotion {
             TimelineView(.animation(minimumInterval: 1 / 60, paused: !isPlaying && !turntable.isMoving)) { ctx in
                 disc(angle: turntable.advance(to: ctx.date, playing: isPlaying))
             }
