@@ -6,11 +6,39 @@ struct MenuBarView: View {
     @ObservedObject var player: PlayerModel
     @AppStorage(ArtworkStyle.storageKey, store: SharedStore.defaults) private var style: ArtworkStyle = .vinyl
 
+    @AppStorage("menuBarShowsLyrics") private var showLyrics = false
+    @AppStorage("lyricsEnabled") private var lyricsEnabled = true
+
     private var np: NowPlaying { player.nowPlaying }
 
     var body: some View {
         VStack(spacing: 14) {
-            hero
+            ZStack {
+                if showLyrics && lyricsEnabled {
+                    LyricsView(player: player, fontSize: 19)
+                        .frame(height: 260)
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                } else {
+                    hero
+                        // Click the artwork to bring Spotify forward.
+                        .onTapGesture { openSpotify() }
+                        .help("Open Spotify")
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if lyricsEnabled {
+                    Button { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { showLyrics.toggle() } } label: {
+                        Image(systemName: showLyrics ? "photo" : "quote.bubble")
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(.black.opacity(0.35)))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(PressableStyle())
+                    .help(showLyrics ? "Show artwork" : "Show lyrics")
+                }
+            }
             VStack(spacing: 3) {
                 Text(np.title.isEmpty ? "Spotify isn't playing" : np.title)
                     .font(.system(size: 16, weight: .bold)).lineLimit(1)
@@ -71,6 +99,11 @@ struct MenuBarView: View {
                 .frame(height: 200)
         }
     }
+}
+
+private func openSpotify() {
+    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.spotify.client") else { return }
+    NSWorkspace.shared.openApplication(at: url, configuration: .init())
 }
 
 struct SettingsView: View {

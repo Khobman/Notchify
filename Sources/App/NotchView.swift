@@ -97,6 +97,12 @@ struct NotchView: View {
             HStack(spacing: 16) {
                 ArtworkView(image: player.artwork, size: 84, radius: 14, style: style,
                             isPlaying: np.isPlaying, trackID: np.trackID)
+                    .onTapGesture {
+                        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.spotify.client") {
+                            NSWorkspace.shared.openApplication(at: url, configuration: .init())
+                        }
+                    }
+                    .help("Open Spotify")
                     .background(
                         // Soft glow in the album's colour behind the art.
                         Circle().fill(player.palette.accent.opacity(0.35))
